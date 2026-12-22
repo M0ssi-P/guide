@@ -1,5 +1,19 @@
 package navigation
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.composables.book
+import com.composables.calendarIcon
+import com.composables.liveSignalIcon
+import com.composables.musicNoteIcon
+import com.composables.openBibleIcon
+import com.composables.projectorIcon
+import com.composables.quillIcon
+import com.composables.safeHome
+import com.composables.savedIcon
+import com.composables.settingsIcon
+import com.composables.statsIcon
+
 sealed class Screen(route: String) {
     object Home: Screen("/home")
     object Saved: Screen("/saved")
@@ -155,5 +169,39 @@ sealed class SongScreen(route: String) {
 
                 else -> {}
             } as SongScreen
+    }
+}
+/** Default tab label for a page; a page can override it with Navigator.setMetadata. */
+fun Screen.tabTitle(): String = when (this) {
+    Screen.Home -> "Home"
+    Screen.Saved -> "Saved"
+    Screen.MyActivity -> "My Activity"
+    Screen.Setting -> "Settings"
+    Screen.ThisWeek -> "This Week"
+    Screen.LetterArchive -> "Letters"
+    Screen.Projection -> "Presentation"
+    Screen.Listener -> "Join live"
+    Screen.SongWorkshop -> "Song Workshop"
+    is Screen.Letter -> "Letter"
+    is Screen.Library -> when (page) {
+        is LibraryScreen.Table -> "The Table"
+        is LibraryScreen.Bible -> "Bible"
+        is LibraryScreen.Hymns -> "Song Books"
+    }
+}
+
+fun Screen.tabIcon(): (Color) -> ImageVector = when (this) {
+    Screen.Home -> ::safeHome
+    Screen.Saved -> ::savedIcon
+    Screen.MyActivity -> ::statsIcon
+    Screen.Setting -> ::settingsIcon
+    Screen.ThisWeek, Screen.LetterArchive, is Screen.Letter -> ::calendarIcon
+    Screen.Projection -> ::projectorIcon
+    Screen.Listener -> ::liveSignalIcon
+    Screen.SongWorkshop -> ::quillIcon
+    is Screen.Library -> when (page) {
+        is LibraryScreen.Table -> ::book
+        is LibraryScreen.Bible -> ::openBibleIcon
+        is LibraryScreen.Hymns -> ::musicNoteIcon
     }
 }

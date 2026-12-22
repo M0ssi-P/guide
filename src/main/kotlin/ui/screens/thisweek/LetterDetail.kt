@@ -103,14 +103,17 @@ fun LetterDetail(id: String) {
     val modal = LocalModal.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val scroll = rememberScrollState()
+    // a related service opens at its top, not where the chips were
+    val scroll = remember(id) { androidx.compose.foundation.ScrollState(0) }
 
     val letters by Letters.all.collectAsState()
-    val letter = letters.firstOrNull { it.id == id }
+    // an older letter (a related service) isn't in the loaded pages: keep the one fetched for it
+    var fetched by remember(id) { mutableStateOf<parsers.bt.Letter?>(null) }
+    val letter = letters.firstOrNull { it.id == id } ?: fetched
     var loading by remember(id) { mutableStateOf(true) }
     LaunchedEffect(id) {
         if (Letters.byId(id) == null) Letters.sync()
-        Letters.detail(id)
+        fetched = Letters.detail(id) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Letters.byId(id) }
         loading = false
     }
 

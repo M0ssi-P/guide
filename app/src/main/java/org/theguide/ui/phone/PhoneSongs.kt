@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,37 +95,46 @@ fun PhoneSongs(haze: HazeState) {
     val screen by oneShot(Unit, 500)
 
     Box(Modifier.fillMaxSize().background(C.Night).screenGlow(gold(.12f))) {
-        Column(Modifier.fillMaxSize().hazeSource(haze).padding(top = statusTop()).verticalScroll(rememberScrollState()).enter({ screen })) {
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 140.dp)) {
-                HRow(gap = 8f) {
-                    S("Songs", 32f, C.Ink, Modifier.weight(1f), weight = 300, tracking = -.4f)
-                    RoundButton({ sheet = "transfer" }, "Import or export songs") { Ico(Icons.Transfer, 18f, C.Text) }
-                    RoundButton({ sheet = "create" }, "Write a new song", bg = C.Gold) { Ico(Icons.Plus, 18f, C.OnGold) }
+        // a lazy list: a big book (hundreds of songs) composes only the rows on screen
+        LazyColumn(
+            Modifier.fillMaxSize().hazeSource(haze).padding(top = statusTop()).enter({ screen }),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 140.dp),
+        ) {
+            item(key = "head") {
+                Column {
+                    HRow(gap = 8f) {
+                        S("Songs", 32f, C.Ink, Modifier.weight(1f), weight = 300, tracking = -.4f)
+                        RoundButton({ sheet = "transfer" }, "Import or export songs") { Ico(Icons.Transfer, 18f, C.Text) }
+                        RoundButton({ sheet = "create" }, "Write a new song", bg = C.Gold) { Ico(Icons.Plus, 18f, C.OnGold) }
+                    }
+                    Segmented(listOf("library" to "Library", "shop" to "Shop"), tab, Look(design.ReadingThemes.Night, design.Tones.Lamp), Modifier.padding(top = 14.dp),
+                        pillShadow = false, bg = white(.06f), pill = white(.14f), on = C.Ink, off = C.Sub) { tab = it; flip++ }
                 }
-                Segmented(listOf("library" to "Library", "shop" to "Shop"), tab, Look(design.ReadingThemes.Night, design.Tones.Lamp), Modifier.padding(top = 14.dp),
-                    pillShadow = false, bg = white(.06f), pill = white(.14f), on = C.Ink, off = C.Sub) { tab = it; flip++ }
-                Column(Modifier.enter({ swapA }, Ease.Swap)) {
-                    if (tab == "library") {
+            }
+            if (tab == "library") {
+                item(key = "shelf") {
+                    Column(Modifier.enter({ swapA }, Ease.Swap)) {
                         Shelf(books, book) { book = it; flip++ }
                         S(b.name, 21f, C.Ink, Modifier.padding(top = 26.dp))
                         T("${b.songs.size} songs, on this phone", 12.5f, C.Sub, Modifier.padding(top = 2.dp, bottom = 12.dp))
                         if (b.songs.isEmpty()) S(if (b.mine) "No songs of yours yet. Tap + to write one." else "This song book is empty.", 16f, C.Meta, Modifier.padding(vertical = 20.dp), italic = true)
-                        b.songs.forEachIndexed { i, s ->
-                            val t by oneShot(book to i, 450, i * 50)
-                            Row(
-                                Modifier.rise({ t }, Ease.Swap).fillMaxWidth().drawBehind { drawLine(white(.06f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
-                                    .press({ song = s }).padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                S(s.n, 22f, if (b.mine) C.Gold else C.Faint, Modifier.width(38.dp), align = TextAlign.End)
-                                Column(Modifier.weight(1f)) { S(s.title, 17f, C.Ink); T(s.first, 12.5f, C.Meta, maxLines = 1, ellipsis = true) }
-                                if (b.mine) T("Yours", 11.5f, C.Gold)
-                                s.url?.let { PlayChip(it, tv = false) }
-                            }
-                        }
-                    } else Shop()
+                    }
                 }
-            }
+                itemsIndexed(b.songs, key = { i, sg -> "${b.id}/$i/${sg.n}" }) { i, sg ->
+                    // only the first rows rise in turn; the rest would wait seconds for their cue
+                    val t by oneShot(book to i, 450, if (i < 12) i * 50 else 0)
+                    Row(
+                        Modifier.rise({ t }, Ease.Swap).fillMaxWidth().drawBehind { drawLine(white(.06f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
+                            .press({ song = sg }).padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        S(sg.n, 22f, if (b.mine) C.Gold else C.Faint, Modifier.width(38.dp), align = TextAlign.End)
+                        Column(Modifier.weight(1f)) { S(sg.title, 17f, C.Ink); T(sg.first, 12.5f, C.Meta, maxLines = 1, ellipsis = true) }
+                        if (b.mine) T("Yours", 11.5f, C.Gold)
+                        sg.url?.let { PlayChip(it, tv = false) }
+                    }
+                }
+            } else item(key = "shop") { Column(Modifier.enter({ swapA }, Ease.Swap)) { Shop() } }
         }
         song?.let { s -> SongPage(s, b.name) { song = null } }
         when (sheet) {
@@ -210,7 +222,7 @@ private fun Shop() {
                 .drawBehind { drawRect(gold(.35f), size = size.copy(width = size.width * fill)) }
                 .press({ if (!owned && p == null) scope.launch { Songs.get(id) } }).padding(horizontal = 22.dp),
             contentAlignment = Alignment.Center,
-        ) { T(when { owned -> "In your library"; p != null -> "Downloading $p%"; update -> "Update"; else -> "Get it, free" }, 14f, if (owned || p != null) C.Gold else C.OnGold, Modifier.width(IntrinsicSize.Max).padding(horizontal = 0.dp), weight = 600, align = TextAlign.Center) }
+        ) { T(when { owned -> "In your library"; p != null -> "Downloading $p%"; update -> "Update"; Songs.failed[id] == true -> "Couldn't download · Try again"; else -> "Get it, free" }, 14f, if (owned || p != null) C.Gold else C.OnGold, Modifier.width(IntrinsicSize.Max).padding(horizontal = 0.dp), weight = 600, align = TextAlign.Center) }
     }
     S("More songbooks", 20f, C.Ink, Modifier.padding(top = 28.dp, bottom = 10.dp))
     Row(Modifier.offset(x = (-20).dp).width(LocalConfiguration.current.screenWidthDp.dp).horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {

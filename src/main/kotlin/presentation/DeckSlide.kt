@@ -32,6 +32,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import components.global.AsyncImageFromFile
@@ -84,12 +91,18 @@ fun DeckSlide(accent: Color, lit: Color, modifier: Modifier = Modifier, offset: 
                         horizontalAlignment = if (songs) Alignment.CenterHorizontally else Alignment.Start
                     ) {
                         Text(item?.label?.uppercase() ?: "", color = accent, fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = (12 * k).sp, letterSpacing = (1.4 * k).sp)
-                        Text(
-                            if (songs) AnnotatedString(item?.text ?: "")
-                            else paragraphGlow(deck.items, idx, if (offset == 0) shown else 0f, lit, Color(0xFFF4EEDF)),
-                            color = Color(0xFFF4EEDF), fontFamily = Fraunces, fontSize = (30 * k).sp, lineHeight = (42 * k).sp,
-                            textAlign = if (songs) TextAlign.Center else TextAlign.Start
-                        )
+                        // a long paragraph shrinks until it all fits on the screen
+                        val text = if (songs) item?.text ?: "" else paragraphText(deck.items, idx)
+                        val (fit, fits) = fitScale(text, k, w * 0.82f, h * 0.80f - (32 * k).dp)
+                        // still too long at the smallest size: it scrolls along with the reading, so nothing stays hidden
+                        FollowScroll(!fits, paragraphShare(deck.items, idx, if (offset == 0) shown else 0f)) {
+                            Text(
+                                if (songs) AnnotatedString(item?.text ?: "")
+                                else paragraphGlow(deck.items, idx, if (offset == 0) shown else 0f, lit, Color(0xFFF4EEDF)),
+                                color = Color(0xFFF4EEDF), fontFamily = Fraunces, fontSize = (30 * k * fit).sp, lineHeight = (42 * k * fit).sp,
+                                textAlign = if (songs) TextAlign.Center else TextAlign.Start
+                            )
+                        }
                     }
                 }
             }
@@ -102,6 +115,49 @@ fun DeckSlide(accent: Color, lit: Color, modifier: Modifier = Modifier, offset: 
             Text(item?.label ?: "", color = Color(0xFFA3ABBB), fontSize = (11 * k).sp, letterSpacing = (0.5 * k).sp)
         }
     }
+}
+
+/**
+ * How much to shrink slide text (30sp × [k], line height 42sp × [k]) so all of [text] fits in [width] × [height]:
+ * 1 when it already fits, never below 0.35. Measured once per text and size.
+ */
+@Composable
+internal fun fitScale(text: String, k: Float, width: Dp, height: Dp): Pair<Float, Boolean> {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, k, width, height) {
+        val wPx = with(density) { width.roundToPx() }.coerceAtLeast(1)
+        val hPx = with(density) { height.toPx() }
+        fun fits(f: Float) = measurer.measure(
+            text, TextStyle(fontFamily = Fraunces, fontSize = (30 * k * f).sp, lineHeight = (42 * k * f).sp),
+            constraints = Constraints(maxWidth = wPx)
+        ).size.height <= hPx
+        if (text.isBlank() || fits(1f)) return@remember 1f to true
+        if (!fits(MIN_FIT)) return@remember MIN_FIT to false
+        // binary search between the smallest readable size and full size
+        var lo = MIN_FIT; var hi = 1f
+        repeat(7) { val mid = (lo + hi) / 2; if (fits(mid)) lo = mid else hi = mid }
+        lo to true
+    }
+}
+
+/** Slide text never gets smaller than this share of its normal size. */
+private const val MIN_FIT = 0.4f
+
+/** When [on], shows the part of [content] around [share] (0..1 of its height), gliding as the reading moves. */
+@Composable
+private fun FollowScroll(on: Boolean, share: Float, content: @Composable () -> Unit) {
+    if (!on) return content()
+    val at by animateFloatAsState(share, tween(600, easing = SoftEase))
+    Box(
+        Modifier.fillMaxWidth().clipToBounds().layout { m, c ->
+            val p = m.measure(c.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+            val h = if (c.hasBoundedHeight) minOf(c.maxHeight, p.height) else p.height
+            // keep the line being read in the middle, without running past either end
+            val y = (at * p.height - h / 2f).coerceIn(0f, (p.height - h).toFloat().coerceAtLeast(0f))
+            layout(p.width, h) { p.place(0, -y.toInt()) }
+        }
+    ) { content() }
 }
 
 /** A picture that fades in and zooms very slowly (1 → 1.06 over 12s), as in the design. */
@@ -121,13 +177,17 @@ fun PictureSlide(path: String, fill: Boolean, modifier: Modifier = Modifier) {
 fun PinnedSlide(item: DeckItem, footer: String, accent: Color, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.background(Brush.radialGradient(listOf(Color(0xFF1A1610), Stage), radius = 1400f))) {
         val k = maxWidth.value / 860f
+        val mw = maxWidth; val mh = maxHeight
         if (item.image != null) { PictureSlide(item.image, true); return@BoxWithConstraints }
         Column(
             Modifier.fillMaxSize().padding(horizontal = maxWidth * 0.09f, vertical = maxHeight * 0.08f),
             verticalArrangement = Arrangement.spacedBy((14 * k).dp, Alignment.CenterVertically)
         ) {
             Text(item.label.uppercase(), color = accent, fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = (12 * k).sp, letterSpacing = (1.4 * k).sp)
-            Text(item.text, color = Color(0xFFF4EEDF), fontFamily = Fraunces, fontSize = (30 * k).sp, lineHeight = (42 * k).sp)
+            val (fit, fits) = fitScale(item.text, k, mw * 0.82f, mh * 0.80f - (32 * k).dp)
+            FollowScroll(!fits, 0f) {
+                Text(item.text, color = Color(0xFFF4EEDF), fontFamily = Fraunces, fontSize = (30 * k * fit).sp, lineHeight = (42 * k * fit).sp)
+            }
         }
         Text(footer, color = Color(0xFFA3ABBB), fontSize = (11 * k).sp, modifier = Modifier.align(Alignment.BottomStart).padding(start = maxWidth * 0.09f, bottom = maxHeight * 0.05f))
     }

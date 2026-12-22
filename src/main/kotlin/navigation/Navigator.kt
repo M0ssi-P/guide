@@ -46,12 +46,14 @@ class Navigator(page: Screen = Screen.Home) {
 
         _forwardStack.clear()
         _forwardQuery.clear()
+        _metadata.value = PageMetadata()
     }
 
     fun back() {
         if (canGoBack) {
             _forwardStack.add(_backStack.removeLast())
             _forwardQuery.add(_query.removeLast())
+            _metadata.value = PageMetadata()
         }
     }
 
@@ -59,6 +61,7 @@ class Navigator(page: Screen = Screen.Home) {
         if (canGoNext) {
             _backStack.add(_forwardStack.removeLast())
             _query.add(_forwardQuery.removeLast())
+            _metadata.value = PageMetadata()
         }
     }
 
@@ -109,6 +112,18 @@ class Tabs {
 
     fun setCurrent(nav: Navigator) {
         _currentIndex.value = _tabs.indexOf(nav)
+    }
+
+    /** Closes a tab; the last tab can't be closed. */
+    fun closeTab(nav: Navigator) {
+        if (_tabs.size <= 1) return
+        val index = _tabs.indexOf(nav)
+        if (index < 0) return
+        val currentId = current.id
+        _tabs.removeAt(index)
+        nav.viewModelStore.clear()
+        _currentIndex.value = if (nav.id == currentId) index.coerceAtMost(_tabs.lastIndex)
+            else _tabs.indexOfFirst { it.id == currentId }
     }
 }
 

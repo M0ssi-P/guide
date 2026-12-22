@@ -4,6 +4,8 @@ import activity.ActivityKind
 import activity.ActivityLog
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import db.controller.table.Languages.getCurrentTable
 import db.controller.table.Sermons.getFullSermon
 import db.controller.table.Sermons.getSermonsList
@@ -40,10 +42,10 @@ private val CONTENT_SEARCH_SQL = """
                 p.number    AS paragraphNumber,
                 snippet(paragraphs_fts, 0, '[', ']', '…', 8) AS snippet
             FROM paragraphs_fts
-            JOIN paragraphs p ON p.id = paragraphs_fts.rowid
+            JOIN paragraphs p ON p.rowid = paragraphs_fts.rowid
             JOIN sections sec ON sec.id = p.section_id
             JOIN sermons s    ON s.id = sec.sermon_id
-            WHERE paragraphs_fts MATCH ?
+            WHERE paragraphs_fts MATCH ? AND s.language_id = ?
             ORDER BY bm25(paragraphs_fts)
             LIMIT 50
         """.trimIndent()
@@ -111,6 +113,25 @@ class VgrViewModel: ViewModel() {
         }
     }
 
+    /** The Table search's query and mode, kept while the tab is open. */
+    var searchQuery by androidx.compose.runtime.mutableStateOf("")
+    var searchMode by androidx.compose.runtime.mutableStateOf(ui.screens.table.SearchMode.SERMONS)
+    /** Words found in the open sermon, marked in the reader with next / previous; and the paragraph shown last. */
+    var findQuery by androidx.compose.runtime.mutableStateOf("")
+    var findAt by androidx.compose.runtime.mutableStateOf(0)
+
+    /** A paragraph to bring into view in [sermonId] once it is shown: (sermon id, paragraph number). */
+    val jumpTo = MutableStateFlow<Pair<String, Int>?>(null)
+    /** The book page last shown per sermon, so coming back from presenting keeps the place. */
+    val readerPages = mutableMapOf<String, Int>()
+
+    /** Opens the sermon with [code] (date code) at paragraph [number]: a content search hit. */
+    fun openAt(code: String, number: Int) {
+        val sermon = sermons.value.firstOrNull { it.dateCode == code } ?: return
+        jumpTo.value = sermon.stringId to number
+        if ((_currentSermon.value as? UiState.Success)?.data?.stringId != sermon.stringId) setCurrentSermon(sermon)
+    }
+
     fun setCurrentSermon(sermon: Sermon) {
         viewModelScope.launch {
             saveData("current_sermon", sermon)
@@ -172,8 +193,11 @@ class VgrViewModel: ViewModel() {
         val ftsQuery = rawQuery.toFtsQuery()
         if (ftsQuery.isBlank()) return@withContext emptyList()
 
+        // only the Table language being read, so a hit opens in the reader
+        val langId = db.getCurrentTable(uiSettings.value.currentTableLanguage)?.dbId ?: return@withContext emptyList()
         db.prepareStatement(CONTENT_SEARCH_SQL).use { ps ->
             ps.setString(1, ftsQuery)
+            ps.setString(2, langId)
             ps.executeQuery().use { rs ->
                 val results = mutableListOf<ContentHit>()
                 while (rs.next()) {

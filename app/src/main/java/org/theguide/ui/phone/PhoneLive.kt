@@ -61,7 +61,36 @@ import parsers.vgr.VgrMedia
 
 internal val hostOrbs = listOf(c(Palette.HostWarm) to c(Palette.HostWarmDeep), c(Palette.HostCool) to c(Palette.HostCoolDeep))
 internal fun initials(name: String) = name.trim().split(Regex("\\s+")).map { it.firstOrNull() ?: ' ' }.joinToString("").trim().take(2).uppercase().ifEmpty { "?" }
-internal fun hostMeta(h: LiveHostInfo) = "Reading ${h.title}, ${h.listeners} listening"
+internal fun hostMeta(h: LiveHostInfo) =
+    if (h.via == live.VIA_BLUETOOTH) "Reading ${h.title.ifBlank { "a sermon" }}, over Bluetooth" else "Reading ${h.title}, ${h.listeners} listening"
+
+/** "Wi-Fi and Bluetooth": the ways this device is looking for services. */
+internal fun liveWays(): String = listOfNotNull(
+    "Wi-Fi".takeIf { Prefs.liveWifi }, "Bluetooth".takeIf { Prefs.liveBluetooth && org.theguide.live.BleScanner.supported }, "the internet".takeIf { Prefs.liveInternet },
+).let { if (it.size > 1) it.dropLast(1).joinToString(", ") + " and " + it.last() else it.firstOrNull() ?: "Wi-Fi" }
+
+/**
+ * Read-along sharing: Wi-Fi, Bluetooth and the internet, any or all (Bluetooth only where the device has it). Turning
+ * Bluetooth on asks for its permission; listening goes on over the others meanwhile.
+ */
+@Composable
+internal fun LiveSharingChips(k: Look) {
+    val ble = org.theguide.live.BleScanner
+    var asked by remember { mutableIntStateOf(0) }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { asked++; LiveClient.updateScan() }
+    // the radio can be switched on meanwhile; look again every few seconds while the hint shows
+    LaunchedEffect(asked) { while (true) { delay(3000); if (Prefs.liveBluetooth && ble.granted && !ble.scanning) { LiveClient.updateScan(); asked++ } } }
+    LaunchedEffect(Prefs.liveBluetooth) { if (Prefs.liveBluetooth && ble.supported && !ble.granted) ask.launch(ble.permissions) }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        Chip("Wi-Fi", Prefs.liveWifi, height = 32f, size = 12.5f) { Prefs.updateLiveSharing(wifi = !Prefs.liveWifi) }
+        if (ble.supported) Chip("Bluetooth", Prefs.liveBluetooth, height = 32f, size = 12.5f) { Prefs.updateLiveSharing(bluetooth = !Prefs.liveBluetooth); LiveClient.updateScan() }
+        Chip("Internet", Prefs.liveInternet, height = 32f, size = 12.5f) { Prefs.updateLiveSharing(internet = !Prefs.liveInternet) }
+    }
+    if (asked >= 0 && Prefs.liveBluetooth && ble.supported && (!ble.granted || !ble.radioOn)) T(
+        if (!ble.granted) "Allow Bluetooth to find services nearby without Wi-Fi." else "Turn Bluetooth on to find services nearby without Wi-Fi.",
+        12.5f, k.sub, Modifier.fillMaxWidth().padding(top = 8.dp).then(if (!ble.granted) Modifier.press({ ask.launch(ble.permissions) }) else Modifier), align = TextAlign.Center,
+    )
+}
 
 /** A language's line on the language step: this sermon's title in it and whether it has a voice. */
 @Composable
@@ -89,6 +118,7 @@ fun PhoneLive(haze: HazeState) {
     var toast by remember { mutableStateOf("") }
     LaunchedEffect(toast) { if (toast.isNotEmpty()) { delay(2200); toast = "" } }
     LaunchedEffect(Unit) { LiveClient.discover() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { LiveClient.screenClosed() } }
     val go = { s: String -> step = s; flip++ }
     val order = listOf("find", "name", "lang")
     val ix = order.indexOf(step)
@@ -170,7 +200,8 @@ private fun ColumnScope.FindStep(k: Look, onHost: (LiveHostInfo) -> Unit) {
     var code by remember { mutableStateOf("") }
     val time by clock()
     S("Join a service", 36f, k.tx, Modifier.padding(top = 22.dp), weight = 300, tracking = -.4f)
-    T("Looking on your Wi-Fi", 14f, k.sub, Modifier.padding(top = 6.dp))
+    T("Looking on ${liveWays()}", 14f, k.sub, Modifier.padding(top = 6.dp))
+    LiveSharingChips(k)
     Box(Modifier.fillMaxWidth().height(170.dp), contentAlignment = Alignment.Center) {
         repeat(3) { i -> Box(Modifier.requiredSize(110.dp).ripple({ time }, 2600, -i * 850).drawBehind { drawCircle(gold(.55f), style = Stroke(1.5.dp.toPx())) }) }
         Box(Modifier.size(64.dp).cssShadow(0f, 0f, 50f, 0f, gold(.55f), CircleShape).clip(CircleShape)
@@ -191,7 +222,7 @@ private fun ColumnScope.FindStep(k: Look, onHost: (LiveHostInfo) -> Unit) {
             Ico(Icons.HostArrow, 18f, C.Gold)
         }
     }
-    if (LiveClient.hosts.isEmpty()) T("No one is sharing on this Wi-Fi yet. On the computer, open Live and start sharing.", 13f, k.sub, Modifier.fillMaxWidth().padding(vertical = 8.dp), align = TextAlign.Center, lineHeight = 19f)
+    if (LiveClient.hosts.isEmpty()) T("No one is sharing nearby yet. On the computer, open Live and start sharing, or type its live ID.", 13f, k.sub, Modifier.fillMaxWidth().padding(vertical = 8.dp), align = TextAlign.Center, lineHeight = 19f)
     T("Or type the live ID from the screen", 13f, k.sub, Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), align = TextAlign.Center)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
         repeat(4) { i ->
@@ -217,7 +248,7 @@ private fun ColumnScope.FindStep(k: Look, onHost: (LiveHostInfo) -> Unit) {
             }
         }
     }
-    if (code.length == 4 && LiveClient.byCode(code) == null) T("No service with that ID on this Wi-Fi.", 13f, C.CoralSoft, Modifier.fillMaxWidth().padding(top = 10.dp), align = TextAlign.Center)
+    if (code.length == 4 && LiveClient.byCode(code) == null) T("No service with that ID nearby. Turn on Internet to join from anywhere.", 13f, C.CoralSoft, Modifier.fillMaxWidth().padding(top = 10.dp), align = TextAlign.Center)
 }
 
 @Composable
@@ -306,7 +337,7 @@ private fun ColumnScope.ListenStep(k: Look, ls: LookState, onLeave: () -> Unit) 
             Box(Modifier.fillMaxSize().clip(CircleShape).background(C.Coral))
             Box(Modifier.fillMaxSize().ripple({ time }, 1800).clip(CircleShape).background(C.Coral))
         }
-        T("With ${host?.name ?: "the host"}, ${host?.listeners ?: 0} listening", 13.5f, k.sub, Modifier.weight(1f))
+        T("With ${host?.name ?: "the host"}" + (LiveClient.via?.let { " · ${live.viaLabel(it)}" } ?: if (LiveClient.connected) "" else " · reconnecting"), 13.5f, k.sub, Modifier.weight(1f))
         Box(Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(k.chip).press(onLeave).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { T("Leave", 13f, k.tx, weight = 600) }
     }
     S("${Tables.sermon(LiveClient.lang, s?.code ?: "")?.title ?: s?.title ?: ""}, paragraph ${items.getOrNull(i)?.number ?: s?.paragraph ?: 1}", 14f, k.sub, Modifier.padding(top = 18.dp), italic = true)

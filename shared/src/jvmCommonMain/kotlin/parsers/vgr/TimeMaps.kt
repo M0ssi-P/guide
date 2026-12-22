@@ -31,7 +31,11 @@ object TimeMaps {
 
     fun get(source: String?): VgrTimeMap? = header(source)?.map
 
+    /** Opens sources that are neither a file path nor a URL (Android's content:// links to other apps' recordings). */
+    @Volatile var opener: ((String) -> java.io.InputStream?)? = null
+
     private fun head(source: String): ByteArray {
+        opener?.invoke(source)?.use { return it.readUpTo(HEAD) }
         val f = File(source)
         if (f.isFile) return f.inputStream().use { it.readUpTo(HEAD) }
         val req = okhttp3.Request.Builder().url(source).header("Range", "bytes=0-${HEAD - 1}").build()

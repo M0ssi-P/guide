@@ -83,7 +83,7 @@ fun SongsEmpty() {
                         BookCover(b.name, null, Modifier.size(34.dp, 44.dp).clip(RoundedCornerShape(4.dp)), mono = 24.dp, showName = false)
                         Text(b.name, color = theme.colors.primaryText, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         if (p != null) Box(Modifier.width(140.dp)) { Progress(p, "Downloading") }
-                        else SmallBtn("Get") {
+                        else SmallBtn(if (SongShop.failed[b.id] == true) "Try again" else "Get") {
                             scope.launch {
                                 if (SongShop.download(b)) nav.viewModelStore.getOrCreate("SongBookVM-${nav.id}") { SongBookViewModal().apply { initilize() } }.refreshBooks()
                             }

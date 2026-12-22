@@ -34,6 +34,8 @@ object SongShop {
     val error = mutableStateOf<String?>(null)
     /** 0..1 while downloading, by book id; above 0.7 it is being added to the library. */
     val progress = mutableStateMapOf<String, Float>()
+    /** Books whose last download failed, by id, so the button can offer to try again. */
+    val failed = mutableStateMapOf<String, Boolean>()
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun nameOf(id: String) = id.split('-', '_').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
@@ -82,8 +84,9 @@ object SongShop {
     /** Downloads one book and adds it to the library in the same shape first-run setup used. */
     suspend fun download(book: ShopBook): Boolean = withContext(Dispatchers.IO) {
         progress[book.id] = 0.01f
+        failed.remove(book.id)
         try {
-            book.entry?.let { return@withContext fromStore(book, it) }
+            book.entry?.let { return@withContext fromStore(book, it).also { ok -> if (!ok) failed[book.id] = true } }
             val bytes = Bucket(ShareViewModels.globalViewModel.rs).file("songbooks/${book.id}.zip")
                 .createReadStream { read, total -> if (total > 0) progress[book.id] = (read.toFloat() / total * 0.7f).coerceAtLeast(0.01f) }
                 .readBytes()
@@ -94,7 +97,7 @@ object SongShop {
             files.filterKeys { it.startsWith("stat") }.values.firstOrNull()?.let { stat ->
                 db.importBook(json.decodeFromString<IProviderStats>(stat)) { bookId = it }
             }
-            val id = bookId ?: return@withContext false
+            val id = bookId ?: return@withContext false.also { failed[book.id] = true }
             files.filterKeys { !it.startsWith("stat") }.values.forEach { content ->
                 runCatching { json.decodeFromString<List<ISongDetails>>(content) }.getOrNull()?.forEach { song ->
                     db.importSong(song, id) { songId, lyrics -> db.importLyrics(lyrics, songId) }
@@ -103,6 +106,7 @@ object SongShop {
             true
         } catch (e: Exception) {
             e.printStackTrace()
+            failed[book.id] = true
             false
         } finally {
             progress.remove(book.id)

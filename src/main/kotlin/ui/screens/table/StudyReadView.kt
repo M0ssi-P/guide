@@ -22,11 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -65,10 +69,6 @@ import ui.theme.Fraunces
 
 // TODO move into Theme.colors once you add an accent token
 private val AccentGold = Color(0xFFCF9F52)
-private val HighlightAmber = Color(0xFFD3A24D)
-private val HighlightRose = Color(0xFFE0748C)
-private val HighlightTeal = Color(0xFF57C2BB)
-private val HighlightViolet = Color(0xFFA48AF0)
 
 private const val READING_COLUMN_WIDTH_DP = 760
 
@@ -89,7 +89,11 @@ fun StudyReadView(
     modifier: Modifier = Modifier,
     initialPage: Int = 0,
     sermon: Sermon? = null,
-    prefs: ReadingPrefs? = null
+    prefs: ReadingPrefs? = null,
+    onPageChange: (Int) -> Unit = {},
+    /** A paragraph number to turn to; [onJumped] once it is shown. */
+    jumpTo: Int? = null,
+    onJumped: () -> Unit = {},
 ) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
@@ -119,7 +123,13 @@ fun StudyReadView(
                 blockSpacing = 20.dp,
                 firstPageReserved = 190.dp
             )
-            val pager = rememberBookPagerState(pageCount = pages.size, initialPage = initialPage.coerceIn(0, pages.size - 1))
+            val pager = remember(pages.size, sermon?.stringId) { BookPagerState(pages.size, initialPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) }
+            LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect(onPageChange) }
+            LaunchedEffect(jumpTo, pages) {
+                val n = jumpTo ?: return@LaunchedEffect
+                val i = pages.indexOfFirst { p -> p.blocks.any { it is ContentBlock.ParagraphBlock && it.number == n } }
+                if (i >= 0) { pager.currentPage = i; onJumped() }
+            }
 
             BookPageTurn(
                 state = pager,
@@ -238,12 +248,6 @@ private fun MetaRow(title: String, sessionLabel: String) {
             Text(title, color = theme.colors.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             Text(sessionLabel, color = theme.colors.text.copy(alpha = 0.55f), fontSize = 12.sp)
         }
-        Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            listOf(HighlightAmber, HighlightRose, HighlightTeal, HighlightViolet).forEach { c ->
-                Box(Modifier.size(10.dp).clip(CircleShape).background(c))
-            }
-        }
     }
 }
 
@@ -302,12 +306,13 @@ private fun VerseBody(blocks: List<ContentBlock>, isFirstPage: Boolean, sermon: 
                         )
                     } else {
                         if (block.number != null && !block.isQuestion) {
-                            SavableParagraph(block, sermon, numbered) {
-                                if (prefs?.numbers == false) Text(block.text, color = bodyColor, fontSize = size, lineHeight = lh, fontFamily = prefs.family, modifier = Modifier.widthIn(max = 640.dp))
+                            val numColor = prefs?.theme?.accentC ?: theme.colors.primary.copy(alpha = 0.7f)
+                            SavableParagraph(block, sermon, numbered, TextStyle(color = bodyColor, fontSize = size, lineHeight = lh, fontFamily = prefs?.family), numColor) { shown ->
+                                if (prefs?.numbers == false) Text(shown, color = bodyColor, fontSize = size, lineHeight = lh, fontFamily = prefs.family, modifier = Modifier.widthIn(max = 640.dp))
                                 else NumberedParagraph(
                                     number = block.number,
-                                    text = block.text,
-                                    numColor = prefs?.theme?.accentC ?: theme.colors.primary.copy(alpha = 0.7f),
+                                    text = shown,
+                                    numColor = numColor,
                                     bodyColor = bodyColor,
                                     bodyFontSize = size,
                                     bodyLineHeight = lh,
@@ -446,41 +451,79 @@ private fun ReadAlongWaveform() {
         )
     }
 }
-/** A numbered paragraph that shows its highlight and, at the pointer, the highlight / bookmark / note / project tools. */
+/**
+ * A numbered paragraph that shows its highlight. Clicking it opens the highlight / bookmark / note / project tools
+ * where it was clicked and makes its words selectable, so the colours can mark just the selected words.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun SavableParagraph(
     block: ContentBlock.ParagraphBlock,
     sermon: Sermon?,
     numbered: List<ContentBlock.ParagraphBlock>,
-    content: @Composable () -> Unit
+    style: TextStyle = TextStyle.Default,
+    numberColor: Color = Color.Unspecified,
+    content: @Composable (AnnotatedString) -> Unit
 ) {
-    if (sermon == null || block.number == null) return content()
+    if (sermon == null || block.number == null) return content(block.text)
     val nav = LocalTabs.current.current
+    val engine = player.LocalPlayerState.current
+    val globalPlayer = player.LocalPlayer.current
     val highlights by SavedStore.highlights
-    // the picker opens where the pointer first rests and stays put, so it can be reached;
-    // it closes 250ms after the pointer has left both the paragraph and the picker
+    val ranges by SavedStore.ranges
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
+    var selection by remember { mutableStateOf(TextRange.Zero) }
+    // clicks on the paragraph itself select words; only clicks elsewhere close the tools
     var overParagraph by remember { mutableStateOf(false) }
-    var overPicker by remember { mutableStateOf(false) }
-    LaunchedEffect(overParagraph, overPicker) { if (!overParagraph && !overPicker) { delay(250); anchor = null } }
     val density = LocalDensity.current
     val lift = with(density) { 48.dp.roundToPx() }
     val target = remember(sermon.stringId, block.number) { SavedTarget(SavedSource.TABLE, sermon = sermon.copy(sections = null), number = block.number) }
     val tone = highlights.firstOrNull { it.target.key == target.key }?.tone
-    val tint by animateColorAsState(tone?.color?.copy(alpha = 0.16f) ?: Color.Transparent, tween(250))
+    val range = ranges[target.key]
+    // a highlight of some words marks only them; an older whole-paragraph one tints the paragraph
+    val find = LocalFindQuery.current
+    val findColor = ui.theme.LocalTheme.current.colors.primary.copy(alpha = 0.38f)
+    val shown = remember(block.text, tone, range, find, findColor) {
+        if (tone == null || range == null) block.text.markMatches(find, findColor)
+        else buildAnnotatedString {
+            append(block.text)
+            addStyle(SpanStyle(background = tone.color.copy(alpha = 0.35f)), range.first.coerceIn(0, block.text.length), range.second.coerceIn(0, block.text.length))
+        }.markMatches(find, findColor)
+    }
+    val tint by animateColorAsState(if (tone != null && range == null) tone.color.copy(alpha = 0.16f) else Color.Transparent, tween(250))
     val ref = "${sermon.title} · ${sermon.dateCode} · ¶ ${block.number}"
+    val prefix = "${block.number}  "
     Box(
         Modifier.widthIn(max = 680.dp)
             .onPointerEvent(PointerEventType.Enter) { overParagraph = true }
             .onPointerEvent(PointerEventType.Exit) { overParagraph = false }
-            .onPointerEvent(PointerEventType.Move) { e -> if (anchor == null) anchor = e.changes.first().position.round() }
-            .onPointerEvent(PointerEventType.Press) { e -> anchor = e.changes.first().position.round() }
+            .onPointerEvent(PointerEventType.Press) { e -> if (anchor == null) { anchor = e.changes.first().position.round(); selection = TextRange.Zero } }
     ) {
-        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(tint).padding(horizontal = 6.dp, vertical = 2.dp)) { content() }
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(tint).padding(horizontal = 6.dp, vertical = 2.dp)) {
+            if (anchor == null) content(shown)
+            else {
+                // selectable copy of the paragraph while the tools are open: drag over words to mark only them
+                val field = remember(shown) {
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = numberColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)) { append(prefix) }
+                        append(shown)
+                    }
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = TextFieldValue(field, selection),
+                    onValueChange = { if (it.text == field.text) selection = it.selection },
+                    readOnly = true,
+                    textStyle = style,
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.Transparent),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         anchor?.let { at ->
-            Popup(offset = IntOffset((at.x - lift * 2).coerceAtLeast(0), at.y - lift), onDismissRequest = { anchor = null }) {
-                Box(Modifier.rise(distance = 6.dp).onPointerEvent(PointerEventType.Enter) { overPicker = true }.onPointerEvent(PointerEventType.Exit) { overPicker = false }) {
+            val picked = if (selection.collapsed) null
+                else (selection.min - prefix.length).coerceIn(0, block.text.length) to (selection.max - prefix.length).coerceIn(0, block.text.length)
+            Popup(offset = IntOffset((at.x - lift * 2).coerceAtLeast(0), at.y - lift * 2), onDismissRequest = { if (!overParagraph) anchor = null }) {
+                Box(Modifier.rise(distance = 6.dp)) {
                     SaveToolbar(
                         target = target,
                         text = block.text.text,
@@ -488,12 +531,16 @@ internal fun SavableParagraph(
                         title = sermon.title,
                         meta = "The Table · ${sermon.dateCode} · \u00B6 ${block.number} of ${numbered.size}",
                         progress = (numbered.indexOf(block) + 1f) / numbered.size.coerceAtLeast(1),
+                        range = picked?.takeIf { it.second > it.first },
                         onProject = {
                             val deck = sermon.deckItems()
                             ProjectionDeck.load(
                                 DeckSource.TABLE, sermon.title, "${sermon.dateCode} · ${sermon.location}",
                                 deck, deck.indexOfFirst { it.number == block.number }.coerceAtLeast(0), sermon.copy(sections = null)
                             )
+                            // the playing recording would move the slides straight to where it is: picking a paragraph takes over until Play
+                            if (globalPlayer.nowPlaying.value?.id == sermon.stringId && engine.playerState.value == com.mossip.auraplayer.engine.PlayerState.PLAYING) engine.setPause(true)
+                            anchor = null
                             nav.navigate(Screen.Projection)
                         }
                     )

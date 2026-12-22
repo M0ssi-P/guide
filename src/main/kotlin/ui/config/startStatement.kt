@@ -34,11 +34,7 @@ fun startTableStatement(conn: Connection) = synchronized(conn) {
         stmt.execute("CREATE INDEX IF NOT EXISTS idx_lines_paragraph_id ON lines(paragraph_id)")
         stmt.execute("ANALYZE")
 
-        stmt.execute("DROP TRIGGER IF EXISTS paragraphs_ai")
-        stmt.execute("DROP TRIGGER IF EXISTS paragraphs_ad")
-        stmt.execute("DROP TRIGGER IF EXISTS paragraphs_au")
-        stmt.execute("DROP TABLE IF EXISTS paragraphs_fts")
-
+        // the content search index; it used to be dropped and made empty at every start, so the "Content" search found nothing
         stmt.execute("""
             CREATE VIRTUAL TABLE IF NOT EXISTS paragraphs_fts USING fts5(
                 text, content='paragraphs', content_rowid='rowid'
@@ -63,5 +59,10 @@ fun startTableStatement(conn: Connection) = synchronized(conn) {
                 INSERT INTO paragraphs_fts(rowid, text) VALUES (new.rowid, new.text);
             END
         """.trimIndent())
+
+        // fill the index once from the paragraphs already installed (a few seconds, off the UI thread at start)
+        val indexed = stmt.executeQuery("SELECT EXISTS(SELECT 1 FROM paragraphs_fts_docsize)").use { it.next() && it.getBoolean(1) }
+        val hasParagraphs = stmt.executeQuery("SELECT EXISTS(SELECT 1 FROM paragraphs)").use { it.next() && it.getBoolean(1) }
+        if (!indexed && hasParagraphs) stmt.execute("INSERT INTO paragraphs_fts(paragraphs_fts) VALUES('rebuild')")
     }
 }

@@ -203,10 +203,12 @@ private fun BoxScope.TableDeck(haze: HazeState, k: Look, cur: Int, playing: Bool
 private fun BoxScope.PickSheet(haze: HazeState, k: Look, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    val all = remember(Reader.iso3) { Tables.sermons(Reader.iso3) }
-    val english = remember { if (Tables.has("eng")) Tables.sermons("eng").associateBy { it.dateCode } else emptyMap() }
+    // the sermon lists are database reads: off the UI thread
+    val all by produceState(emptyList<parsers.vgr.models.Sermon>(), Reader.iso3) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Tables.sermons(Reader.iso3) } }
+    val english by produceState(emptyMap<String, parsers.vgr.models.Sermon>()) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { if (Tables.has("eng")) Tables.sermons("eng").associateBy { it.dateCode } else emptyMap() } }
     val years = remember(all) { all.mapNotNull { it.dateCode.take(2).toIntOrNull()?.let { y -> 1900 + y } }.distinct().sorted() }
     var year by remember { mutableStateOf(Reader.sermon?.dateCode?.take(2)?.toIntOrNull()?.let { 1900 + it } ?: years.firstOrNull() ?: 1962) }
+    LaunchedEffect(years) { if (years.isNotEmpty() && year !in years) year = years.first() }
     val q = query.trim().lowercase()
     val found = all.filter { s ->
         if (q.isNotEmpty()) "${s.dateCode} ${s.title} ${english[s.dateCode]?.title ?: ""}".lowercase().contains(q)

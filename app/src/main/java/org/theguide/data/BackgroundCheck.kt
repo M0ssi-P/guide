@@ -36,7 +36,8 @@ class BackgroundCheck(context: Context, params: WorkerParameters) : CoroutineWor
             // a handful is the week's letter; more is a first download, not news
             if (book.sync() in 1..3) book.page().firstOrNull()?.let { notify(it, lang) }
         }
-        Tables.stale().forEach { iso3 -> Tables.download(iso3) { _, _ -> } }
+        val updated = Tables.stale().onEach { iso3 -> Tables.download(iso3) { _, _ -> } }
+        if (updated.isNotEmpty()) notifyTable(updated)
     }.fold({ Result.success() }, { Result.retry() })
 
     private fun notify(l: Letter, lang: String) {
@@ -47,6 +48,17 @@ class BackgroundCheck(context: Context, params: WorkerParameters) : CoroutineWor
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(("letter" + lang).hashCode(), Notification.Builder(ctx, "letters").setSmallIcon(R.drawable.ic_lamp)
             .setContentTitle(l.salutation ?: "A new letter from Bro. Joseph").setContentText("${l.code} ${l.title}").setContentIntent(open).setAutoCancel(true).build())
+    }
+
+    private fun notifyTable(langs: List<String>) {
+        val ctx = applicationContext
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("table", "Table updates", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        nm.notify("table".hashCode(), Notification.Builder(ctx, "table").setSmallIcon(R.drawable.ic_lamp)
+            .setContentTitle("The Table has been updated").setContentText(langs.joinToString(", ") { Tables.localName(it) } + ": the latest sermons and corrections")
+            .setContentIntent(open).setAutoCancel(true).build())
     }
 
     companion object {

@@ -105,10 +105,12 @@ object ListenSession {
     }
 
     fun connect(h: LiveHostInfo) {
-        if (connection?.host?.address == h.address && connected) return
+        // a host is its address on Wi-Fi, its code online
+        fun key(x: LiveHostInfo?) = x?.let { "${it.via}|${it.address}|${if (it.via == live.VIA_INTERNET) it.joinCode else ""}" }
+        if (key(connection?.host) == key(h) && connected) return
         connection?.close()
         // another host: nothing of the last session carries over, and the language step runs for its sermon
-        if (host?.address != h.address) clearSession()
+        if (key(host) != key(h)) clearSession()
         host = h
         connection = LiveConnection(h, onState = { state = it; receivedAt = System.currentTimeMillis(); connected = true }, onPong = { rtt = it }, onClosed = { connected = false }).also { it.connect() }
     }

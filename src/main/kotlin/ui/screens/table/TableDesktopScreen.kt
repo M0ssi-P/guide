@@ -67,7 +67,6 @@ import ui.theme.LocalTheme
 
 @Composable
 fun TableDesktopScreen(modifier: Modifier = Modifier) {
-    val mode = remember { mutableStateOf(SearchMode.SERMONS) }
     val state = rememberSampleTableState()
     val theme = LocalTheme.current
     val modal  = LocalModal.current
@@ -85,24 +84,23 @@ fun TableDesktopScreen(modifier: Modifier = Modifier) {
 
     val scope = rememberCoroutineScope()
 
-    var sermonResults by remember { mutableStateOf<List<Sermon>>(emptyList()) }
-    var contentResults by remember { mutableStateOf<List<ContentHit>>(emptyList()) }
-
     val playerState by engine.playerState.collectAsState()
     val duration by engine.duration.collectAsState()
     val currentTime by engine.currentTime.collectAsState()
 
-    LaunchedEffect(state.searchQuery, mode.value) {
-        delay(180)
-        try {
-            when (mode.value) {
-                SearchMode.SERMONS -> sermonResults = vgrVM.searchSermons(rawQuery = state.searchQuery)
-                SearchMode.CONTENT -> contentResults = vgrVM.searchContent(rawQuery = state.searchQuery)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+    val openSearch = {
+        modal.show {
+            TableSearch(
+                vm = vgrVM,
+                currentSermon = (currentSermon as? UiState.Success)?.data,
+                onOpenSermon = { vgrVM.setCurrentSermon(it) },
+                onOpenContentHit = { vgrVM.openAt(it.code, it.paragraphNumber) },
+                onDismiss = { modal.dismiss() }
+            )
         }
     }
+    // the tab shows the sermon being read
+    LaunchedEffect(currentSermon) { (currentSermon as? UiState.Success)?.data?.let { currentTab.setMetadata(title = it.title) } }
 
     Box(
         modifier = modifier.fillMaxSize()
@@ -140,27 +138,7 @@ fun TableDesktopScreen(modifier: Modifier = Modifier) {
             Titlebar(
                 state = state,
                 // Shown directly, not via state.overlay, so the backdrop's dismiss can't leave overlay stuck on Search.
-                onSearchClick = {
-                    modal.show {
-                        SearchModal(
-                            query = state.searchQuery,
-                            onQueryChange = { state.searchQuery = it },
-                            onModeChange = { mode.value = it },
-                            currentSermon = when(val se = currentSermon) {
-                                is UiState.Success -> se.data
-                                else -> null
-                            },
-                            sermonResults = sermonResults,
-                            contentResults = contentResults,
-                            onOpenSermon = {
-                                vgrVM.setCurrentSermon(it)
-                            },
-                            onOpenContentHit = {},
-                            mode = mode.value,
-                            onDismiss = { modal.dismiss() }
-                        )
-                    }
-                },
+                onSearchClick = openSearch,
                 onProjectionClick = {
                     (currentSermon as? UiState.Success)?.data?.let { s ->
                         ProjectionDeck.load(DeckSource.TABLE, s.title, "${s.dateCode} · ${s.location}", s.deckItems(), 0, s.copy(sections = null))
@@ -184,7 +162,10 @@ fun TableDesktopScreen(modifier: Modifier = Modifier) {
                             is UiState.Success -> Box(Modifier.fillMaxSize()) {
                                 val sermon = data.data
                                 val tablePrefs by ui.screens.reading.ReadingStores.table.prefs
-                                if (tablePrefs.style == ui.screens.reading.ReadStyle.SCROLL) TableScrollView(sermon, tablePrefs)
+                                val jump by vgrVM.jumpTo.collectAsState()
+                                val jumpHere = jump?.takeIf { it.first == sermon.stringId }?.second
+                                androidx.compose.runtime.CompositionLocalProvider(LocalFindQuery provides vgrVM.findQuery) {
+                                if (tablePrefs.style == ui.screens.reading.ReadStyle.SCROLL) TableScrollView(sermon, tablePrefs, jumpTo = jumpHere, onJumped = { vgrVM.jumpTo.value = null })
                                 else Box(Modifier.fillMaxSize()) { StudyReadView(
                                     document = StudyDocument(
                                         title = sermon.title,
@@ -201,7 +182,13 @@ fun TableDesktopScreen(modifier: Modifier = Modifier) {
                                     modifier = Modifier.fillMaxSize(),
                                     sermon = sermon,
                                     prefs = tablePrefs,
+                                    initialPage = vgrVM.readerPages[sermon.stringId] ?: 0,
+                                    onPageChange = { vgrVM.readerPages[sermon.stringId] = it },
+                                    jumpTo = jumpHere,
+                                    onJumped = { vgrVM.jumpTo.value = null },
                                 ) }
+                                }
+                                FindBar(vgrVM, sermon, Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) { vgrVM.jumpTo.value = sermon.stringId to it }
                                 TableSettingsButton(Modifier.align(Alignment.TopEnd).padding(16.dp))
                             }
                             else -> StudyReadView(

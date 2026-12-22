@@ -35,6 +35,8 @@ data class LiveState(
     val language: String = "",
     /** The Table language the host reads from (e.g. "en"). Empty from older hosts, which then never use the same-recording shortcut. */
     val tableLanguage: String = "",
+    /** Counts the host's pushes, so a listener hearing it over several transports keeps only the newest. */
+    val seq: Int = 0,
 )
 
 data class ListenerReport(
@@ -49,7 +51,26 @@ data class ListenerReport(
 data class LiveHostInfo(
     val address: String, val port: Int, val name: String, val title: String, val code: String,
     val listeners: Int, val seenAt: Long, val joinCode: String = "", val startedAt: Long = 0,
+    /** How the host was found: [VIA_WIFI], [VIA_BLUETOOTH] or [VIA_INTERNET]. */
+    val via: String = VIA_WIFI,
 )
+
+const val VIA_WIFI = "wifi"
+const val VIA_BLUETOOTH = "bluetooth"
+const val VIA_INTERNET = "internet"
+
+/** "Wi-Fi", "Bluetooth" or "Internet", for the screens. */
+fun viaLabel(via: String) = when (via) { VIA_BLUETOOTH -> "Bluetooth"; VIA_INTERNET -> "Internet"; else -> "Wi-Fi" }
+
+/**
+ * The internet relay's room for a join code (a WebSocket on the file store worker). The host passes its [hostId], so a
+ * reconnect takes its place back while another computer with the same code is turned away.
+ */
+fun liveRelayUrl(joinCode: String, host: Boolean, hostId: String = ""): String =
+    store.FileStore.BASE.replaceFirst("https://", "wss://") + "/live/$joinCode?role=" + (if (host) "host&id=$hostId" else "listen")
+
+/** The relay closes a host's socket with this when another host already has the code. */
+const val RELAY_TAKEN = 4009
 
 /**
  * A host announcement ("THEGUIDE-LIVE|2|port|name|title|code|listeners|joinCode|startedAt") heard from [address], or

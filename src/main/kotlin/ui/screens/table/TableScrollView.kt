@@ -49,11 +49,17 @@ import ui.theme.LocalTheme
 
 /** The Table as one long scrolling sermon, using the reading settings; the book view stays the default. */
 @Composable
-fun TableScrollView(sermon: Sermon, prefs: ReadingPrefs, modifier: Modifier = Modifier) {
+fun TableScrollView(sermon: Sermon, prefs: ReadingPrefs, modifier: Modifier = Modifier, jumpTo: Int? = null, onJumped: () -> Unit = {}) {
     val t = prefs.theme
     val blocks = remember(sermon.stringId) { sectionsToBlocks(sermon.sections ?: emptyList()) }
     val numbered = remember(blocks) { blocks.filterIsInstance<ContentBlock.ParagraphBlock>().filter { it.number != null && !it.isQuestion } }
     val list = rememberLazyListState()
+    LaunchedEffect(jumpTo, blocks) {
+        val n = jumpTo ?: return@LaunchedEffect
+        val i = blocks.indexOfFirst { it is ContentBlock.ParagraphBlock && it.number == n }
+        // +1: the title is the first item
+        if (i >= 0) { list.scrollToItem(i + 1); onJumped() }
+    }
     // paragraphs scrolled past count as read; reaching the end finishes the sermon
     LaunchedEffect(sermon.stringId) {
         var furthest = 0
@@ -82,9 +88,9 @@ fun TableScrollView(sermon: Sermon, prefs: ReadingPrefs, modifier: Modifier = Mo
                             val color = if (b.isQuestion) t.fgC.copy(alpha = 0.72f) else t.fgC
                             val size = prefs.size.sp
                             val lh = (prefs.size * prefs.spacing.lh).sp
-                            if (b.number != null && !b.isQuestion) SavableParagraph(b, sermon, numbered) {
-                                if (prefs.numbers) NumberedParagraph(b.number, b.text, color, t.accentC, size, lh, Modifier.fillMaxWidth(), prefs.family)
-                                else Text(b.text, color = color, fontSize = size, lineHeight = lh, fontFamily = prefs.family, fontWeight = prefs.weight)
+                            if (b.number != null && !b.isQuestion) SavableParagraph(b, sermon, numbered, androidx.compose.ui.text.TextStyle(color = color, fontSize = size, lineHeight = lh, fontFamily = prefs.family, fontWeight = prefs.weight), t.accentC) { shown ->
+                                if (prefs.numbers) NumberedParagraph(b.number, shown, color, t.accentC, size, lh, Modifier.fillMaxWidth(), prefs.family)
+                                else Text(shown, color = color, fontSize = size, lineHeight = lh, fontFamily = prefs.family, fontWeight = prefs.weight)
                             } else Text(
                                 b.text, color = color, fontSize = size, lineHeight = lh, fontFamily = prefs.family, fontWeight = prefs.weight,
                                 fontStyle = if (b.isQuestion) FontStyle.Italic else FontStyle.Normal

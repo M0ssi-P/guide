@@ -3,7 +3,8 @@ package presentation
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -129,11 +130,18 @@ fun FocusReader(
         val half = maxHeight / 2
         LaunchedEffect(index, items.size) {
             if (items.isEmpty()) return@LaunchedEffect
-            val visible = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-            if (visible == null) list.scrollToItem(index)
-            val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return@LaunchedEffect
-            val mid = (list.layoutInfo.viewportStartOffset + list.layoutInfo.viewportEndOffset) / 2
-            list.animateScrollBy((info.offset + info.size / 2 - mid).toFloat(), tween(700, easing = components.global.SoftEase))
+            if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
+            // glide the live sentence to the middle, following it while the lines around it change size,
+            // instead of one scroll measured before they had (which ended off-centre and then jumped)
+            val start = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: break
+                val mid = (list.layoutInfo.viewportStartOffset + list.layoutInfo.viewportEndOffset) / 2
+                val delta = (info.offset + info.size / 2 - mid).toFloat()
+                if ((abs(delta) < 0.5f && now - start > 600_000_000L) || now - start > 1_500_000_000L) break
+                list.scrollBy(delta * 0.16f)
+            }
         }
         LazyColumn(
             state = list, userScrollEnabled = false, modifier = Modifier.fillMaxSize(),
@@ -166,6 +174,21 @@ fun FocusReader(
 }
 
 /** A whole paragraph (or verse) with its live sentence glowing, for paragraph style and read-along. */
+/** The whole paragraph [index] belongs to, as [paragraphGlow] draws it (its sentences joined by spaces). */
+fun paragraphText(items: List<DeckItem>, index: Int): String {
+    val cur = items.getOrNull(index) ?: return ""
+    return items.filter { it.number == cur.number }.joinToString(" ") { it.text }
+}
+
+/** How far through its paragraph the reading is, 0..1 by characters: where a paragraph too long to fit scrolls to. */
+fun paragraphShare(items: List<DeckItem>, index: Int, progress: Float): Float {
+    val cur = items.getOrNull(index) ?: return 0f
+    val para = items.withIndex().filter { it.value.number == cur.number }
+    val total = para.sumOf { it.value.text.length + 1 }.coerceAtLeast(1)
+    val before = para.filter { it.index < index }.sumOf { it.value.text.length + 1 }
+    return ((before + progress * cur.text.length) / total).coerceIn(0f, 1f)
+}
+
 fun paragraphGlow(items: List<DeckItem>, index: Int, progress: Float, lit: Color, text: Color): AnnotatedString {
     val cur = items.getOrNull(index) ?: return AnnotatedString("")
     val para = items.indices.filter { items[it].number == cur.number }

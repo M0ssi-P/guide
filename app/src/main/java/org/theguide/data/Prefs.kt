@@ -63,6 +63,19 @@ object Prefs {
     var split by mutableStateOf(sp.getBoolean("voice_split", true)); private set
     fun updateSplit(v: Boolean) { split = v; set("voice_split", v) }
 
+    /** Sermon audio not on the phone: "ask" each time, or always "download" or "stream". */
+    var audioMode by mutableStateOf(str("audio_mode", "ask")); private set
+    fun updateAudioMode(v: String) { audioMode = v; set("audio_mode", v) }
+
+    /** Read-along sharing: which ways to hear a host. All on at first; at least one stays on. */
+    var liveWifi by mutableStateOf(sp.getBoolean("live_wifi", true)); private set
+    var liveBluetooth by mutableStateOf(sp.getBoolean("live_bluetooth", true)); private set
+    var liveInternet by mutableStateOf(sp.getBoolean("live_internet", true)); private set
+    fun updateLiveSharing(wifi: Boolean = liveWifi, bluetooth: Boolean = liveBluetooth, internet: Boolean = liveInternet) {
+        if (!wifi && !bluetooth && !internet) return
+        liveWifi = wifi; liveBluetooth = bluetooth; liveInternet = internet
+        set("live_wifi", wifi); set("live_bluetooth", bluetooth); set("live_internet", internet)
+    }
     var liveName: String
         get() = str("live_name", "")
         set(v) = set("live_name", v)

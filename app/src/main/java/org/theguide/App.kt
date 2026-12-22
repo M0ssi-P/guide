@@ -24,6 +24,7 @@ class App : Application() {
         storeDir = File(filesDir, "data")
         omegaDir = File(filesDir, "omega")
         parsers.bt.openSql = { org.theguide.data.AndroidSql(it) }
+        org.theguide.audio.DeviceAudio.install()
         okHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)

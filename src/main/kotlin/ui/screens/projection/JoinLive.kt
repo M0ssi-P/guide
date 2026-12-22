@@ -176,7 +176,9 @@ private fun FindStep(onFound: () -> Unit) {
                         code = digits
                         bad = false
                         if (digits.length == 4) {
+                            // not on this network: its room online, when sharing over the internet is on
                             val h = hosts.firstOrNull { it.joinCode == digits }
+                                ?: if (live.LiveSharing.internet.value) live.LiveHostInfo("", 0, "Online service", "", "", 0, System.currentTimeMillis(), digits, via = live.VIA_INTERNET) else null
                             if (h != null) join(h) else bad = true
                         }
                     },
@@ -185,7 +187,7 @@ private fun FindStep(onFound: () -> Unit) {
                 )
             }
             Text(
-                if (bad) "No live service with ID $code on this network. Check the number on the host’s screen." else "Or pick one below. Both of you need to be on the same Wi-Fi.",
+                if (bad) "No live service with ID $code on this network. Check the number on the host’s screen." else if (live.LiveSharing.internet.value) "Or pick one below. With the code you can join from anywhere online." else "Or pick one below. Both of you need to be on the same Wi-Fi.",
                 color = if (bad) Color(0xFFF28B8B) else Color(0xFF6F7787), fontSize = 12.5.sp
             )
         }

@@ -41,6 +41,42 @@ fun TooltipIconButton(
     val theme = LocalTheme.current
     val col = remember { mutableStateOf<Color>(Color.Transparent) }
 
+    Tooltip(tooltip) {
+        Button(contentColor = theme.colors.text,
+            modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(col.value)
+                .onHover {
+                    if(it) {
+                        col.value = theme.colors.menuHoverColor
+                    } else {
+                        col.value = Color.Transparent
+                    }
+                }
+                .pointerHoverIcon(
+                    PointerIcon(
+                        Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                    )
+                ).clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = {
+                        onClick()
+                    },
+                ))
+            {
+            Icon(
+                imageVector = icon(theme.colors.text),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+/** Hover hint for icon-only controls: shows [text] above [content] after a short delay. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Tooltip(text: String, content: @Composable () -> Unit) {
+    val theme = LocalTheme.current
+    val tooltip = text
     TooltipArea(
         delayMillis = 500,
         tooltipPlacement = TooltipPlacement.ComponentRect(
@@ -84,32 +120,6 @@ fun TooltipIconButton(
             }
         }
     ) {
-        Button(contentColor = theme.colors.text,
-            modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(col.value)
-                .onHover {
-                    if(it) {
-                        col.value = theme.colors.menuHoverColor
-                    } else {
-                        col.value = Color.Transparent
-                    }
-                }
-                .pointerHoverIcon(
-                    PointerIcon(
-                        Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                    )
-                ).clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    onClick = {
-                        onClick()
-                    },
-                ))
-            {
-            Icon(
-                imageVector = icon(theme.colors.text),
-                contentDescription = null,
-                tint = Color.Unspecified,
-                modifier = Modifier.size(15.dp)
-            )
-        }
+        content()
     }
 }

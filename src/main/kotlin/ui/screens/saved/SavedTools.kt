@@ -68,6 +68,8 @@ fun SaveToolbar(
     progress: Float,
     modifier: Modifier = Modifier,
     onProject: (() -> Unit)? = null,
+    /** The selected words (start, end in [text]); the colours then mark only them. */
+    range: Pair<Int, Int>? = null,
 ) {
     val theme = LocalTheme.current
     val modal = LocalModal.current
@@ -84,11 +86,15 @@ fun SaveToolbar(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Tone.entries.forEach { t ->
+            components.global.Tooltip(if (range != null) "Highlight the selected words · ${t.label}" else "Highlight · ${t.label}") {
             Box(
                 Modifier.size(22.dp).clip(CircleShape).background(t.color)
                     .border(2.dp, if (tone == t) theme.colors.primaryText else Color.Transparent, CircleShape)
-                    .clickable(role = Role.Checkbox) { SavedStore.highlight(target, t, text, ref) }.hand()
+                    .clickable(role = Role.Checkbox) {
+                        SavedStore.highlight(target, t, range?.let { (a, b) -> text.substring(a.coerceIn(0, text.length), b.coerceIn(a, text.length)) } ?: text, ref, range)
+                    }.hand()
             )
+            }
         }
         Box(Modifier.width(1.dp).height(20.dp).background(theme.colors.border))
         ToolIcon(::bookmarkIcon, if (marked) "Remove bookmark" else "Bookmark", marked) { SavedStore.toggleBookmark(target, title, meta, progress) }
@@ -100,7 +106,7 @@ fun SaveToolbar(
 }
 
 @Composable
-private fun ToolIcon(icon: (Color) -> ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+private fun ToolIcon(icon: (Color) -> ImageVector, label: String, active: Boolean, onClick: () -> Unit) = components.global.Tooltip(label) {
     val theme = LocalTheme.current
     var hovered by remember { mutableStateOf(false) }
     val bg by animateColorAsState(if (hovered) theme.colors.menuHoverColor else Color.Transparent, tween(150))

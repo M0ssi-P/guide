@@ -42,6 +42,7 @@ import org.theguide.ui.c
 import org.theguide.ui.cssShadow
 import org.theguide.ui.ellipseGradient
 import org.theguide.ui.gold
+import org.theguide.ui.AudioChoiceSheet
 import org.theguide.ui.press
 import org.theguide.ui.topHighlight
 import org.theguide.ui.white
@@ -65,6 +66,7 @@ fun PhoneShell() {
         }
         if (Nav.tab in setOf(Tab.Home, Tab.Songs, Tab.Library) && Nav.sheets == 0) NavBar(haze)
         if (Nav.player) PhonePlayer(haze)
+        AudioChoiceSheet(tv = false)
     }
 }
 

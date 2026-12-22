@@ -180,7 +180,9 @@ fun Songs() {
     val search = remember { FocusRequester() }
     val root = remember { FocusRequester() }
     // song counts per book for the chips; loading every book once is cheap next to a page of lyrics
-    val counts = remember(books) { books.associate { it.id to runCatching { model.loadSongsFrom(it).size }.getOrDefault(0) } }
+    val counts by androidx.compose.runtime.produceState(emptyMap<String, Int>(), books) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { model.songCounts() }.getOrDefault(emptyMap()) }
+    }
 
     val q = query.trim().lowercase()
     val isNumber = q.matches(Regex("""\d+[a-z]?""")) // "25" or "25b"

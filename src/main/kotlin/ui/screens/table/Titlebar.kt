@@ -1,6 +1,7 @@
 package ui.screens.table
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +68,17 @@ fun Titlebar(
                 color = theme.colors.text,
                 letterSpacing = 0.3.sp
             )
+            Spacer(Modifier.width(16.dp))
+            // search sits on the left, labelled, so it is easy to find
+            Row(
+                Modifier.height(30.dp).clip(RoundedCornerShape(4.dp)).background(theme.colors.menu)
+                    .border(1.dp, theme.colors.border, RoundedCornerShape(4.dp))
+                    .clickable(role = Role.Button, onClickLabel = "Search", onClick = onSearchClick).hand().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(searchIcon(theme.colors.text), null, tint = Color.Unspecified, modifier = Modifier.size(14.dp))
+                Text("Search sermons and paragraphs", color = theme.colors.text, fontSize = 12.5.sp)
+            }
         }
         ModeSwitch(
             mode = state.mode,
@@ -75,7 +87,6 @@ fun Titlebar(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             components.global.LanguageChip(languageCode, "Table language: $languageCode", Modifier.padding(end = 4.dp), height = 30.dp, onClick = onLanguageClick)
-            TitlebarIcon(::searchIcon, "Search", onSearchClick)
             Row(
                 Modifier.height(30.dp).clip(RoundedCornerShape(4.dp)).background(theme.colors.primary).clickable(role = Role.Button, onClick = onProjectionClick).hand().padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)

@@ -97,7 +97,7 @@ fun DecoratedWindowScope.titleBarView(height: Dp, state: MutableState<Boolean>, 
             PopoverAnchored(
                 modifier = Modifier.dropShadow(shape = RoundedCornerShape(16.dp), block = { color = Color.Black.copy(alpha = 0.35f); spread = -6f; radius = 40f; offset = Offset(0f, 18f) }),
                 popup = { InboxPopup(it) }
-            ) { open -> InboxButton(open) }
+            ) { open -> components.global.Tooltip("Inbox") { InboxButton(open) } }
             PopoverAnchored(
                 modifier = Modifier
                     .dropShadow(
@@ -134,6 +134,7 @@ fun DecoratedWindowScope.titleBarView(height: Dp, state: MutableState<Boolean>, 
                     }
                 }
 
+                components.global.Tooltip("Settings and updates") {
                 Button(contentColor = theme.colors.text,
                     modifier = Modifier.size(25.dp).clip(RoundedCornerShape(4.dp)).background(color.value)
                         .onHover {
@@ -154,6 +155,7 @@ fun DecoratedWindowScope.titleBarView(height: Dp, state: MutableState<Boolean>, 
                         tint = Color.Unspecified,
                         modifier = Modifier.size(20.dp)
                     )
+                }
                 }
             }
         }

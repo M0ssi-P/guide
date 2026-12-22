@@ -46,24 +46,28 @@ import ui.theme.LocalTheme
 data class OptionTab(
     val image: String,
     val title: String,
-    val description: String
+    val description: String,
+    val screen: Screen
 )
 
 val options = mutableListOf<OptionTab>(
     OptionTab(
         image = "src/the_table.png",
         title = "The Table",
-        description = "Get access to brother Branham’s sermons."
+        description = "Get access to brother Branham’s sermons.",
+        screen = Screen.Library(LibraryScreen.Table())
     ),
     OptionTab(
         image = "src/the_bible.png",
         title = "Bible",
-        description = "Supports multi-lingo and versions."
+        description = "Supports multi-lingo and versions.",
+        screen = Screen.Library(LibraryScreen.Bible())
     ),
     OptionTab(
         image = "src/jesus_cloud.png",
-        title = "Only Believe songBook",
-        description = "Only believe song book."
+        title = "Song Books",
+        description = "Only Believe and your other song books.",
+        screen = Screen.Library(LibraryScreen.Hymns())
     )
 )
 
@@ -94,10 +98,7 @@ fun TabOptions() {
                         .clickable(
                             interactionSource = interactionSource
                         ) {
-                            main.newTab(Screen.Library(LibraryScreen.Hymns()))
-                            main.current.setMetadata(
-                                title = "New Tab"
-                            )
+                            main.newTab(item.screen)
                         }
                         .pointerHoverIcon(
                             PointerIcon(

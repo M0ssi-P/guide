@@ -23,6 +23,9 @@ object TableUpdates {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
 
+    /** Languages brought up to date since the notice was last closed; the window shows "The Table has been updated". */
+    val updated = androidx.compose.runtime.mutableStateListOf<String>()
+
     fun start() {
         if (started) return
         started = true
@@ -55,6 +58,7 @@ object TableUpdates {
                 ShareViewModels.globalViewModel.mergeDb(db.toPath(), t.id, replace = true)
                 etags[iso3] = latest
                 saveData("table-etags", etags)
+                t.localName.ifBlank { t.name }.let { if (it !in updated) updated += it }
             } finally {
                 gz.delete(); db.delete()
             }

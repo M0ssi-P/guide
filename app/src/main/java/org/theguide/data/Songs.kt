@@ -42,11 +42,15 @@ object Songs {
     private val gson = Gson()
     const val MINE = "mine"
 
-    var books by mutableStateOf(load()); private set
+    // the books load off the UI thread; until then only "My songs" is there
+    var books by mutableStateOf(listOf(Songbook(MINE, "My songs", "", emptyList(), mine = true))); private set
+    init { kotlin.concurrent.thread(isDaemon = true, name = "songbooks-load") { books = load() } }
     var shop by mutableStateOf<List<String>?>(null); private set
     /** The song store's books (songbooks/index.json), by id. */
     var store by mutableStateOf<Map<String, SongStore.Entry>>(emptyMap()); private set
     val progress = mutableStateMapOf<String, Int>()
+    /** Books whose last download failed, so the button can offer to try again. */
+    val failed = mutableStateMapOf<String, Boolean>()
 
     private fun load(): List<Songbook> {
         val list = dir.listFiles { f -> f.extension == "json" }?.mapNotNull { f -> runCatching { gson.fromJson(f.readText(), Songbook::class.java) }.getOrNull() } ?: emptyList()
@@ -54,7 +58,11 @@ object Songs {
         return list.filter { it.id != MINE }.sortedBy { it.name } + mine
     }
 
-    private fun save(b: Songbook) { File(dir, "${b.id}.json").writeText(gson.toJson(b)); books = load() }
+    // the shown list changes at once; writing and re-reading the files (megabytes for a big book) happens off the UI thread
+    private fun save(b: Songbook) {
+        books = (books.filter { it.id != b.id } + b).let { l -> l.filter { it.id != MINE }.sortedBy { it.name } + l.filter { it.id == MINE } }
+        kotlin.concurrent.thread(isDaemon = true, name = "songbook-save") { File(dir, "${b.id}.json").writeText(gson.toJson(b)); books = load() }
+    }
 
     /** A text where blank lines separate parts and a part starting "Chorus" (or "Kiitikio") is the chorus. */
     fun parse(text: String): List<Part> {
@@ -98,17 +106,25 @@ object Songs {
     /** True when the store has a newer edition of a book on the device. */
     fun hasUpdate(id: String) = store[id]?.version?.takeIf { it.isNotEmpty() }?.let { v -> books.firstOrNull { it.id == id }?.let { it.version != v } } == true
 
-    suspend fun get(id: String) = withContext(Dispatchers.IO) {
-        store[id]?.let { e -> return@withContext getFromStore(e) }
+    /** Downloads book [id]; a failure is kept in [failed] instead of crashing the app. */
+    suspend fun get(id: String) {
+        failed.remove(id)
+        val ok = try { fetch(id) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.printStackTrace(); false }
+        if (!ok) failed[id] = true
+    }
+
+    private suspend fun fetch(id: String): Boolean = withContext(Dispatchers.IO) {
+        store[id]?.let { e -> getFromStore(e); return@withContext true }
         progress[id] = 1
         try {
             val bytes = okHttpClient.newCall(Request.Builder().url(FileStore.songbookUrl(id)).build()).execute().use { r ->
-                val body = r.body ?: return@withContext
+                if (!r.isSuccessful) return@withContext false
+                val body = r.body ?: return@withContext false
                 val total = body.contentLength(); val out = ByteArrayOutputStream(); val buf = ByteArray(32 * 1024); var read = 0L
                 body.byteStream().use { input -> while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); read += n; if (total > 0) progress[id] = (read * 100 / total).toInt().coerceAtLeast(1) } }
                 out.toByteArray()
             }
-            readGuideZip(bytes)?.let { save(it.copy(id = id)); Prefs.songbooks = Prefs.songbooks + id }
+            readGuideZip(bytes)?.let { save(it.copy(id = id)); Prefs.songbooks = Prefs.songbooks + id; true } ?: false
         } finally { progress.remove(id) }
     }
 

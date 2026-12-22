@@ -20,7 +20,12 @@ fun Navigator.openTarget(target: SavedTarget) {
             navigate(Screen.Library(LibraryScreen.Bible()))
         }
         SavedSource.TABLE -> {
-            target.sermon?.let { viewModelStore.getOrCreate("HomeVM-$id") { VgrViewModel() }.setCurrentSermon(it) }
+            target.sermon?.let { s ->
+                val vm = viewModelStore.getOrCreate("HomeVM-$id") { VgrViewModel() }
+                // at the saved paragraph when there is one
+                vm.setCurrentSermon(s)
+                target.number?.let { vm.jumpTo.value = s.stringId to it }
+            }
             navigate(Screen.Library(LibraryScreen.Table()))
         }
     }

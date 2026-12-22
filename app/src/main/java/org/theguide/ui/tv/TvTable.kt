@@ -188,9 +188,10 @@ fun TvTable() {
 @Composable
 private fun ColumnScope.SermonsPanel(k: Look, onPicked: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val all = remember(Reader.iso3) { Tables.sermons(Reader.iso3) }
+    val all by androidx.compose.runtime.produceState(emptyList<parsers.vgr.models.Sermon>(), Reader.iso3) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Tables.sermons(Reader.iso3) } }
     val years = remember(all) { all.mapNotNull { it.dateCode.take(2).toIntOrNull()?.let { y -> 1900 + y } }.distinct().sorted() }
     var year by remember { mutableStateOf(Reader.sermon?.dateCode?.take(2)?.toIntOrNull()?.let { 1900 + it } ?: years.firstOrNull() ?: 1962) }
+    androidx.compose.runtime.LaunchedEffect(years) { if (years.isNotEmpty() && year !in years) year = years.first() }
     S("Sermons", 32f, k.tx)
     androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(years.size) { i ->

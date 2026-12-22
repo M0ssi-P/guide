@@ -109,24 +109,29 @@ object Books {
         }
     }
 
+    fun Connection.countSongs(): Map<String, Int> =
+        runAndReturn("SELECT book_id, COUNT(*) AS n FROM songs GROUP BY book_id") { rs -> rs.getString("book_id") to rs.getInt("n") }.toMap()
+
     fun Connection.getSongs(bookId: String): List<ISongDetails> {
+        // all the book's lyrics in one query rather than one query per song
+        val lyricsBySong = runAndReturn(
+            "SELECT l.* FROM lyrics l JOIN songs s ON s.id = l.song_id WHERE s.book_id = ? ORDER BY l.rowid",
+            bookId
+        ) { lyric ->
+            ISongLyricLine(
+                id = lyric.getString("id"),
+                songId = lyric.getString("song_id"),
+                type = Json.decodeFromString<LyricType>("\"${lyric.getString("type")}\""),
+                key = lyric.getString("gamme"),
+                verseNumber = lyric.getInt("number"),
+                lines = Json.decodeFromString(lyric.getString("lines"))
+            )
+        }.groupBy { it.songId }
         return runAndReturn(
             "SELECT * FROM songs WHERE book_id = ?",
             bookId
         ) { rs ->
-            val lyrics = runAndReturn(
-                "SELECT * FROM lyrics WHERE song_id = ?",
-                rs.getString("id")
-            ) { lyric ->
-                ISongLyricLine(
-                    id = lyric.getString("id"),
-                    songId = lyric.getString("song_id"),
-                    type = Json.decodeFromString<LyricType>("\"${lyric.getString("type")}\""),
-                    key = lyric.getString("gamme"),
-                    verseNumber = lyric.getInt("number"),
-                    lines = Json.decodeFromString(lyric.getString("lines"))
-                )
-            }
+            val lyrics = lyricsBySong[rs.getString("id")].orEmpty()
 
             ISongDetails(
                 id = rs.getString("id"),

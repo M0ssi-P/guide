@@ -191,6 +191,18 @@ fun ColumnScope.ReadingSettings(s: LookState, sizeRange: IntRange = 16..28, tv: 
         T("Opening sound", if (tv) 16f else 13f, k.tx, Modifier.weight(1f))
         Switch(org.theguide.data.Prefs.openingSound, 40f, 24f, 18f)
     }
+    // app-wide: sermons not on the device are asked about, or always saved, or always streamed
+    T("Sermons not on this device", 13f, k.sub, Modifier.padding(top = 12.dp, bottom = 10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("ask" to "Ask", "download" to "Download", "stream" to "Stream").forEach { (id, name) ->
+            val on = org.theguide.data.Prefs.audioMode == id
+            Box(
+                Modifier.weight(1f).height(44.dp).choiceOrFocus(tv, RoundedCornerShape(16.dp), { org.theguide.data.Prefs.updateAudioMode(id) }, Role.RadioButton)
+                    .clip(RoundedCornerShape(16.dp)).background(if (on) k.selected else Color.Transparent),
+                contentAlignment = Alignment.Center,
+            ) { T(name, if (tv) 16f else 14f, k.tx) }
+        }
+    }
 }
 
 @Composable

@@ -82,6 +82,7 @@ import components.global.shine
 import live.LiveDiscovery
 import navigation.LibraryScreen
 import navigation.LocalTabs
+import activity.openTarget
 import navigation.Screen
 import org.jetbrains.jewel.foundation.modifier.onHover
 import org.jetbrains.jewel.ui.component.VerticalScrollbar
@@ -536,12 +537,27 @@ private fun FeedRow(e: ActivityEvent, i: Int) {
     var hovered by remember { mutableStateOf(false) }
     val bg by animateColorAsState(if (hovered) theme.colors.menuHoverColor else Color.Transparent, tween(200))
     val shift by animateDpAsState(if (hovered) 3.dp else 0.dp, tween(250))
+    val windows = presentation.LocalWindowController.current
+    // the sermon an event is about, opened in The Table (at a paragraph for a highlight)
+    fun openSermon(id: String, paragraph: Int? = null) {
+        val vm = nav.viewModelStore.getOrCreate("HomeVM-${nav.id}") { parsers.vgr.VgrViewModel() }
+        vm.sermons.value.firstOrNull { it.stringId == id }?.let { nav.openTarget(activity.SavedTarget(activity.SavedSource.TABLE, sermon = it, number = paragraph)) }
+            ?: nav.navigate(Screen.Library(LibraryScreen.Table()))
+    }
     val open: (() -> Unit)? = when {
         e.key.startsWith("letter:") -> { { nav.navigate(Screen.Letter(e.key.removePrefix("letter:"))) } }
-        e.key.startsWith("bible:") || e.key.startsWith("hl:bible") -> { { nav.navigate(Screen.Library(LibraryScreen.Bible())) } }
-        e.key.startsWith("listen:") && nowPlaying?.id == e.key.removePrefix("listen:") -> { { engine.setPause(false) } }
-        e.key.startsWith("sermon:") || e.key.startsWith("finish:") || e.key.startsWith("hl:table") || e.key.startsWith("listen:") ->
-            { { nav.navigate(Screen.Library(LibraryScreen.Table())) } }
+        e.key.startsWith("bible:") -> { { nav.openTarget(activity.SavedTarget(activity.SavedSource.BIBLE, chapterUsfm = e.key.removePrefix("bible:"))) } }
+        e.key.startsWith("hl:bible") -> { { nav.navigate(Screen.Library(LibraryScreen.Bible())) } }
+        // Resume: back to the presentation when this sermon is on the screens, else to the sermon in The Table
+        e.key.startsWith("listen:") -> { {
+            val id = e.key.removePrefix("listen:")
+            if (nowPlaying?.id == id) engine.setPause(false)
+            if (windows.presentation && presentation.ProjectionDeck.sermon?.stringId == id) nav.navigate(Screen.Projection) else openSermon(id)
+        } }
+        e.key.startsWith("sermon:") -> { { openSermon(e.key.removePrefix("sermon:")) } }
+        e.key.startsWith("finish:") -> { { openSermon(e.key.removePrefix("finish:")) } }
+        // hl:table:<sermon id>:<paragraph>
+        e.key.startsWith("hl:table:") -> { { e.key.removePrefix("hl:table:").let { k -> openSermon(k.substringBeforeLast(':'), k.substringAfterLast(':').toIntOrNull()) } } }
         e.key.startsWith("live:") -> { { nav.navigate(Screen.Listener) } }
         e.key.startsWith("badge:") -> null
         else -> null

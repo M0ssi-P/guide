@@ -64,6 +64,7 @@ fun TvJoin() {
     var textSize by remember { mutableStateOf(1) }
     LaunchedEffect(toast) { if (toast.isNotEmpty()) { delay(2200); toast = "" } }
     LaunchedEffect(Unit) { LiveClient.discover() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { LiveClient.screenClosed() } }
     val go = { s: String -> step = s; flip++ }
     val order = listOf("find", "name", "lang"); val ix = order.indexOf(step)
     val swapA by oneShot(flip, 550)
@@ -137,7 +138,8 @@ private fun Find(onHost: (LiveHostInfo) -> Unit) {
     Row(Modifier.fillMaxSize().padding(start = 130.dp, end = 90.dp, top = 80.dp)) {
         Column(Modifier.weight(1.1f)) {
             S("Join a service", 66f, c(Palette.Title), weight = 300, tracking = -1.2f)
-            T("Live on this Wi-Fi right now", 20f, C.Sub, Modifier.padding(top = 8.dp, bottom = 30.dp))
+            T("Live on ${org.theguide.ui.phone.liveWays()} right now", 20f, C.Sub, Modifier.padding(top = 8.dp, bottom = 12.dp))
+            TvSharingPills()
             LiveClient.hosts.forEachIndexed { i, h ->
                 val (o1, o2) = hostOrbs[i % 2]
                 Row(
@@ -152,7 +154,7 @@ private fun Find(onHost: (LiveHostInfo) -> Unit) {
                     Column(Modifier.weight(1f)) { T(h.name, 26f, c(Palette.Title), weight = 600); T(hostMeta(h), 18f, C.Sub, Modifier.padding(top = 2.dp)) }
                 }
             }
-            if (LiveClient.hosts.isEmpty()) T("No one is sharing on this Wi-Fi yet. On the computer, open Live and start sharing.", 18f, C.Sub, lineHeight = 27f)
+            if (LiveClient.hosts.isEmpty()) T("No one is sharing nearby yet. On the computer, open Live and start sharing, or type its live ID.", 18f, C.Sub, lineHeight = 27f)
         }
         Box(
             Modifier.weight(.9f).fillMaxHeight().padding(start = 50.dp, bottom = 80.dp)
@@ -276,7 +278,7 @@ private fun Listen(ctrl: Boolean, size: Int, onOk: () -> Unit) {
     Box(Modifier.fillMaxSize().focusRequester(focus).tvFocusless(onOk)) {
         Row(Modifier.padding(start = 130.dp, end = 70.dp, top = 44.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.size(12.dp)) { Box(Modifier.fillMaxSize().clip(CircleShape).background(C.Coral)); Box(Modifier.fillMaxSize().ripple({ time }, 1800).clip(CircleShape).background(C.Coral)) }
-            T("With ${LiveClient.host?.name ?: "the host"}, in ${Tables.localName(LiveClient.lang)}", 19f, C.Soft)
+            T("With ${LiveClient.host?.name ?: "the host"}, in ${Tables.localName(LiveClient.lang)}" + (LiveClient.via?.let { " · ${live.viaLabel(it)}" } ?: ""), 19f, C.Soft)
             if (!LiveClient.textOnly) Row(Modifier.padding(start = 8.dp).height(20.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(0 to C.Gold, 200 to C.Gold, 400 to C.English).forEach { (off, col) -> Box(Modifier.size(3.dp, 20.dp).wave({ time }, 1000, off).clip(RoundedCornerShape(2.dp)).background(col)) }
             } else T("Words only", 16f, C.Gold, Modifier.padding(start = 8.dp))
@@ -294,6 +296,29 @@ private fun Listen(ctrl: Boolean, size: Int, onOk: () -> Unit) {
             }
         }
     }
+}
+
+/** Wi-Fi, Bluetooth, Internet: the ways this TV looks for services, like the phone's chips. */
+@Composable
+private fun TvSharingPills() {
+    val ble = org.theguide.live.BleScanner
+    var asked by remember { mutableStateOf(0) }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { asked++; LiveClient.updateScan() }
+    LaunchedEffect(Prefs.liveBluetooth) { if (Prefs.liveBluetooth && ble.supported && !ble.granted) ask.launch(ble.permissions) }
+    Row(Modifier.padding(bottom = 26.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOfNotNull(
+            Triple("Wi-Fi", Prefs.liveWifi) { Prefs.updateLiveSharing(wifi = !Prefs.liveWifi) },
+            if (ble.supported) Triple("Bluetooth", Prefs.liveBluetooth) { Prefs.updateLiveSharing(bluetooth = !Prefs.liveBluetooth); LiveClient.updateScan() } else null,
+            Triple("Internet", Prefs.liveInternet) { Prefs.updateLiveSharing(internet = !Prefs.liveInternet) },
+        ).forEach { (label, on, flip) ->
+            Box(
+                Modifier.height(44.dp).tvFocus(RoundedCornerShape(22.dp), flip, Role.Checkbox).clip(RoundedCornerShape(22.dp))
+                    .background(if (on) C.Gold else white(.06f)).padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) { T(label, 16f, if (on) C.OnGold else C.Soft, weight = 600) }
+        }
+    }
+    if (asked >= 0 && Prefs.liveBluetooth && ble.supported && !ble.granted) T("Allow Bluetooth to find services nearby without Wi-Fi.", 16f, C.Sub, Modifier.padding(bottom = 20.dp))
 }
 
 /** The listening page takes OK (and the centre button) to bring the controls up or down. */

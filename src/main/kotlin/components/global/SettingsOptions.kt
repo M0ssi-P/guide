@@ -35,6 +35,7 @@ import com.composables.downloadIcon
 import com.composables.settingsIcon
 import mvvm.UpdateViewModel
 import navigation.LocalModal
+import navigation.Screen
 import navigation.show
 import org.jetbrains.jewel.foundation.modifier.onHover
 import org.jetbrains.jewel.ui.component.Text
@@ -45,21 +46,14 @@ import ui.theme.LocalTheme
 fun SettingsOptions(state: MutableState<Boolean>, viewModel: UpdateViewModel) {
     val theme = LocalTheme.current;
     val modal = LocalModal.current
+    val tabs = navigation.LocalTabs.current
 
     Column(
         modifier = Modifier.width(305.dp)
             .padding(10.dp)
     ) {
         viewModel.updateInfo?.let {
-            Option("Download The Guide 2026.1.0.0") {
-                Icon(
-                    imageVector = downloadIcon(theme.colors.periwinkle),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Option("Download The Guide 2026.1.0.0", onClick = {
+            Option("Download The Guide ${it.tag_name.removePrefix("v")}", onClick = {
                 modal.show {
                     UpdateInfo(viewModel)
                 }
@@ -73,7 +67,7 @@ fun SettingsOptions(state: MutableState<Boolean>, viewModel: UpdateViewModel) {
                 )
             }
         }
-        Option("Up to date: $APP_VERSION")
+        Option(if (viewModel.updateInfo == null) "Up to date: $APP_VERSION" else "Installed: $APP_VERSION")
 
         Divider(
             thickness = 1.dp,
@@ -92,7 +86,10 @@ fun SettingsOptions(state: MutableState<Boolean>, viewModel: UpdateViewModel) {
             color = theme.colors.border
         )
 
-        Option("Settings...") {
+        Option("Settings...", onClick = {
+            tabs.current.navigate(Screen.Setting)
+            state.value = false
+        }) {
             Icon(
                 imageVector = settingsIcon(theme.colors.text),
                 contentDescription = null,

@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.collectAsState
 import db.controller.songbooks.Books.getBooks
 import db.controller.songbooks.Books.getSongs
+import db.controller.songbooks.Books.countSongs
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -50,6 +52,11 @@ class SongBookViewModal: ViewModel(), ProjectionViewModel {
     /** Re-reads the books after the Workshop adds, imports or deletes one; keeps the current book and song when they still exist. */
     fun refreshBooks(selectId: String? = null) {
         hasInitialised = true
+        // off the UI thread: reading a book's songs is a database read
+        viewModelScope.launch { reloadBooks(selectId) }
+    }
+
+    private fun reloadBooks(selectId: String?) {
         _songBooks.value = loadBooks()
         val book = _songBooks.value.firstOrNull { it.id == selectId }
             ?: _songBooks.value.firstOrNull { it.id == _currentBook.value?.id } ?: _songBooks.value.firstOrNull()
@@ -68,8 +75,11 @@ class SongBookViewModal: ViewModel(), ProjectionViewModel {
 
     fun selectBook(book: IProviderStats) {
         _currentBook.value = book
-        _songs.value = loadSongsFrom(book)
+        viewModelScope.launch { _songs.value = loadSongsFrom(book) }
     }
+
+    /** Songs per book id, counted in the database (one query, for the book lists). */
+    fun songCounts(): Map<String, Int> = _db.countSongs()
 
     fun setCurrentSong(song: ISongDetails) {
         _currentSong.value = song

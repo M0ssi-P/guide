@@ -98,7 +98,7 @@ data class ContentHit(
     val snippet: String
 )
 
-enum class SearchMode { CONTENT, SERMONS }
+enum class SearchMode { CONTENT, THIS_SERMON, SERMONS }
 
 private sealed class ResultItem {
     data class Pinned(val sermon: Sermon) : ResultItem()
@@ -257,9 +257,9 @@ private fun ModeToggle(mode: SearchMode, onModeChange: (SearchMode) -> Unit) {
             .border(1.dp, theme.colors.border, RoundedCornerShape(12.dp))
             .padding(3.dp)
     ) {
-        val segmentWidth = maxWidth / 2
+        val segmentWidth = maxWidth / SearchMode.entries.size
         val offset by animateDpAsState(
-            targetValue = if (mode == SearchMode.SERMONS) segmentWidth else 0.dp,
+            targetValue = segmentWidth * mode.ordinal,
             animationSpec = spring(stiffness = 420f, dampingRatio = 0.88f)
         )
         Box(
@@ -273,6 +273,7 @@ private fun ModeToggle(mode: SearchMode, onModeChange: (SearchMode) -> Unit) {
         )
         Row(Modifier.fillMaxSize()) {
             ModeTab("Content", mode == SearchMode.CONTENT, Modifier.weight(1f)) { onModeChange(SearchMode.CONTENT) }
+            ModeTab("This sermon", mode == SearchMode.THIS_SERMON, Modifier.weight(1f)) { onModeChange(SearchMode.THIS_SERMON) }
             ModeTab("Sermons", mode == SearchMode.SERMONS, Modifier.weight(1f)) { onModeChange(SearchMode.SERMONS) }
         }
     }
@@ -322,7 +323,11 @@ private fun SearchField(
         Box(Modifier.weight(1f)) {
             if (query.isEmpty()) {
                 Text(
-                    if (mode == SearchMode.CONTENT) "Search what's being said…" else "Search by title, date or place…",
+                    when (mode) {
+                        SearchMode.CONTENT -> "Search what's being said…"
+                        SearchMode.THIS_SERMON -> "Search the sermon you're reading…"
+                        SearchMode.SERMONS -> "Search by title, date or place…"
+                    },
                     color = theme.colors.text.copy(alpha = 0.32f),
                     fontSize = 14.5.sp
                 )
@@ -393,7 +398,7 @@ fun SearchModal(
                 currentSermon?.let { add(ResultItem.Pinned(it)) }
                 sermonResults.forEach { add(ResultItem.SermonRow(it)) }
             }
-            SearchMode.CONTENT -> contentResults.map { ResultItem.ContentRow(it) }
+            SearchMode.CONTENT, SearchMode.THIS_SERMON -> contentResults.map { ResultItem.ContentRow(it) }
         }
     }
 
@@ -699,6 +704,118 @@ fun MenuDrawer(items: List<MenuItem>, onClose: () -> Unit, onItemClick: (MenuIte
                 Icon(item.icon(TableColors.InkMid), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(18.dp))
                 Text(item.label, style = TextStyle(fontFamily = InterFamily, fontSize = 13.5.sp, color = TableColors.Ink))
             }
+        }
+    }
+}
+
+/**
+ * The Table's search, with its own query and results, for the reader and for the presentation screen.
+ * The query and mode live in [vm], so they are still there the next time search opens.
+ */
+@Composable
+fun TableSearch(
+    vm: parsers.vgr.VgrViewModel,
+    currentSermon: Sermon?,
+    onOpenSermon: (Sermon) -> Unit,
+    onOpenContentHit: (ContentHit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var sermonResults by remember { mutableStateOf<List<Sermon>>(emptyList()) }
+    var contentResults by remember { mutableStateOf<List<ContentHit>>(emptyList()) }
+    LaunchedEffect(vm.searchQuery, vm.searchMode, currentSermon?.stringId) {
+        kotlinx.coroutines.delay(180)
+        runCatching {
+            when (vm.searchMode) {
+                SearchMode.SERMONS -> sermonResults = vm.searchSermons(vm.searchQuery)
+                SearchMode.CONTENT -> contentResults = vm.searchContent(vm.searchQuery)
+                SearchMode.THIS_SERMON -> contentResults = currentSermon?.let { findInSermon(it, vm.searchQuery) } ?: emptyList()
+            }
+        }.onFailure { it.printStackTrace() }
+    }
+    SearchModal(
+        mode = vm.searchMode,
+        onModeChange = { vm.searchMode = it },
+        query = vm.searchQuery,
+        onQueryChange = { vm.searchQuery = it },
+        currentSermon = currentSermon,
+        sermonResults = sermonResults,
+        contentResults = contentResults,
+        onDismiss = onDismiss,
+        onOpenSermon = onOpenSermon,
+        onOpenContentHit = { h ->
+            // a hit in this sermon keeps the words marked, with next / previous, after the search closes
+            if (vm.searchMode == SearchMode.THIS_SERMON) { vm.findQuery = vm.searchQuery.trim(); vm.findAt = h.paragraphNumber }
+            onOpenContentHit(h)
+        },
+    )
+}
+
+/** Paragraphs of [sermon] containing [query] (case ignored), in reading order. */
+fun findInSermon(sermon: Sermon, query: String): List<ContentHit> {
+    val q = query.trim()
+    if (q.isEmpty()) return emptyList()
+    return sermon.sections.orEmpty().flatMap { it.content }.mapNotNull { p ->
+        val n = p.number ?: return@mapNotNull null
+        val at = p.text.indexOf(q, ignoreCase = true)
+        if (at < 0) return@mapNotNull null
+        val from = (at - 60).coerceAtLeast(0)
+        val to = (at + q.length + 100).coerceAtMost(p.text.length)
+        val snippet = (if (from > 0) "…" else "") + p.text.substring(from, to) + (if (to < p.text.length) "…" else "")
+        ContentHit(sermon.dateCode, sermon.title, n, snippet)
+    }.distinctBy { it.paragraphNumber }
+}
+
+/** Words to mark in the reader: the last search inside the open sermon. */
+val LocalFindQuery = androidx.compose.runtime.compositionLocalOf { "" }
+
+/** Marks every case-insensitive match of [query] in [text] with [color]. */
+fun AnnotatedString.markMatches(query: String, color: Color): AnnotatedString {
+    if (query.isBlank()) return this
+    val ranges = generateSequence(text.indexOf(query, ignoreCase = true).takeIf { it >= 0 }) { prev ->
+        text.indexOf(query, prev + query.length, ignoreCase = true).takeIf { it >= 0 }
+    }.toList()
+    if (ranges.isEmpty()) return this
+    return buildAnnotatedString {
+        append(this@markMatches)
+        ranges.forEach { addStyle(SpanStyle(background = color), it, it + query.length) }
+    }
+}
+
+/**
+ * "3 of 12" with previous / next for the words last searched in this sermon. [onGo] brings a paragraph number into view.
+ */
+@Composable
+fun FindBar(vm: parsers.vgr.VgrViewModel, sermon: Sermon?, modifier: Modifier = Modifier, onGo: (Int) -> Unit) {
+    val q = vm.findQuery
+    if (q.isBlank() || sermon == null) return
+    val theme = LocalTheme.current
+    val hits = remember(sermon.stringId, q) { findInSermon(sermon, q).map { it.paragraphNumber } }
+    val at = hits.indexOf(vm.findAt)
+    fun go(i: Int) {
+        if (hits.isEmpty()) return
+        val n = hits[(i + hits.size) % hits.size]
+        vm.findAt = n
+        onGo(n)
+    }
+    Row(
+        modifier.height(36.dp).clip(RoundedCornerShape(10.dp)).background(theme.colors.surface)
+            .border(1.dp, theme.colors.border, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(searchIcon(theme.colors.text), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(14.dp))
+        Text("“$q”", color = theme.colors.text, style = theme.typography.tab, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+        Text(
+            if (hits.isEmpty()) "Not in this sermon" else if (at < 0) "${hits.size} paragraphs" else "${at + 1} of ${hits.size}",
+            color = theme.colors.text.copy(alpha = 0.55f), style = theme.typography.tab
+        )
+        components.global.Tooltip("Previous match") {
+            Text("‹", color = theme.colors.text, fontSize = 18.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { go(if (at < 0) hits.lastIndex else at - 1) }.padding(horizontal = 6.dp))
+        }
+        components.global.Tooltip("Next match") {
+            Text("›", color = theme.colors.text, fontSize = 18.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { go(at + 1) }.padding(horizontal = 6.dp))
+        }
+        components.global.Tooltip("Stop marking") {
+            Icon(closeIcon(theme.colors.text), contentDescription = "Stop marking", tint = Color.Unspecified, modifier = Modifier.size(14.dp).clickable { vm.findQuery = "" })
         }
     }
 }

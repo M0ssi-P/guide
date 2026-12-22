@@ -48,13 +48,23 @@ object SavedStore {
     fun noteFor(target: SavedTarget): SavedNote? = notes.value.firstOrNull { it.target.key == target.key }
     fun isBookmarked(target: SavedTarget) = bookmarks.value.any { it.target.key == target.key }
 
-    /** Same tone again removes the highlight, another tone recolours it. */
-    fun highlight(target: SavedTarget, tone: Tone, text: String, ref: String) {
+    /**
+     * The highlighted part of a paragraph (start, end in its text) by target key; none means the whole paragraph.
+     * Kept apart from [highlights] so highlights saved by older builds still load.
+     */
+    val ranges = mutableStateOf<Map<String, Pair<Int, Int>>>(loadData<HashMap<String, Pair<Int, Int>>>("saved_highlight_ranges") ?: emptyMap())
+    fun rangeFor(target: SavedTarget): Pair<Int, Int>? = ranges.value[target.key]
+
+    /** Same tone on the same words again removes the highlight; another tone or other words replace it. */
+    fun highlight(target: SavedTarget, tone: Tone, text: String, ref: String, range: Pair<Int, Int>? = null) {
         val existing = highlightFor(target)
+        val remove = existing?.tone == tone && rangeFor(target) == range
         highlights.value = highlights.value.filterNot { it.target.key == target.key } +
-            listOfNotNull(if (existing?.tone == tone) null else SavedHighlight(existing?.id ?: id(), target, tone, text, ref, System.currentTimeMillis()))
+            listOfNotNull(if (remove) null else SavedHighlight(existing?.id ?: id(), target, tone, text, ref, System.currentTimeMillis()))
         saveData("saved_highlights", ArrayList(highlights.value))
-        if (existing?.tone != tone) {
+        ranges.value = ranges.value - target.key + listOfNotNull(range?.takeIf { !remove }?.let { target.key to it })
+        saveData("saved_highlight_ranges", HashMap(ranges.value))
+        if (!remove) {
             val kind = if (target.source == SavedSource.BIBLE) "Highlighted $ref" else "Highlighted a paragraph in ${target.sermon?.title}"
             ActivityLog.record(ActivityKind.HIGHLIGHTS, kind, "$ref · ${tone.label}", "hl:${target.key}", "Open", quote = text.take(240))
         }
@@ -76,7 +86,10 @@ object SavedStore {
 
     fun remove(item: Any) {
         when (item) {
-            is SavedHighlight -> { highlights.value -= item; saveData("saved_highlights", ArrayList(highlights.value)) }
+            is SavedHighlight -> {
+                highlights.value -= item; saveData("saved_highlights", ArrayList(highlights.value))
+                ranges.value = ranges.value - item.target.key; saveData("saved_highlight_ranges", HashMap(ranges.value))
+            }
             is SavedBookmark -> { bookmarks.value -= item; saveData("saved_bookmarks", ArrayList(bookmarks.value)) }
             is SavedNote -> { notes.value -= item; saveData("saved_notes", ArrayList(notes.value)) }
         }

@@ -66,9 +66,13 @@ object SongStore {
         try {
             val b = sql.rows("SELECT id, title, description, language, version FROM book LIMIT 1").first()
             val categories = sql.rows("SELECT id, name_en, name_sw FROM category").associate { it[0] as String to Category(it[0] as String, it[1] as String, it[2] as String) }
-            val parts = sql.rows("SELECT label, type, n, text FROM verse ORDER BY label, pos")
+            // older books (Only Believe, Nyimbo za Wokovu as published) key songs by number alone: no label or reference column
+            val labelled = sql.rows("PRAGMA table_info(song)").any { it[1] == "label" }
+            val key = if (labelled) "label" else "CAST(number AS TEXT)"
+            val reference = if (labelled) "reference" else "NULL"
+            val parts = sql.rows("SELECT $key, type, n, text FROM verse ORDER BY $key, pos")
                 .groupBy({ it[0] as String }, { Part(it[1] == "chorus", (it[2] as Number?)?.toInt(), it[3] as String) })
-            val songs = sql.rows("SELECT number, label, title, english_title, category, author, year, song_url, reference FROM song ORDER BY number, label").map {
+            val songs = sql.rows("SELECT number, $key, title, english_title, category, author, year, song_url, $reference FROM song ORDER BY number, $key").map {
                 val label = it[1] as String
                 Song((it[0] as Number).toInt(), label, it[2] as String, it[3] as String?, categories[it[4] as String?], it[5] as String?, it[6] as String?, it[7] as String?, parts[label].orEmpty(), it[8] as String?)
             }

@@ -47,6 +47,8 @@ import com.composables.plusIcon
 import com.composables.safeHome
 import com.composables.tabIcon
 import navigation.LocalTabs
+import navigation.tabIcon
+import navigation.tabTitle
 import org.jetbrains.jewel.foundation.modifier.onHover
 import org.jetbrains.skiko.Cursor
 import saveData
@@ -130,6 +132,7 @@ fun NavigationButtons(state: MutableState<Rect?>, stat: MutableState<Boolean>, s
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
+            Tooltip("Toggle sidebar") {
             NavigationButton(contentColor = theme.colors.text,
                 modifier =  Modifier.size(25.dp)
                     .onHover { hovered -> sidebarToggleHovered.value = hovered},
@@ -147,8 +150,10 @@ fun NavigationButtons(state: MutableState<Rect?>, stat: MutableState<Boolean>, s
                     modifier = Modifier.size(20.dp)
                 )
             }
+            }
         }
         Spacer(modifier = Modifier.width(10.dp))
+        Tooltip("Back") {
         NavigationButton(
             disabled = !navigation.canGoBack,
             animateBg = false,
@@ -162,6 +167,8 @@ fun NavigationButtons(state: MutableState<Rect?>, stat: MutableState<Boolean>, s
                 modifier = Modifier.size(18.dp)
             )
         }
+        }
+        Tooltip("Forward") {
         NavigationButton(
             disabled = !navigation.canGoNext,
             animateBg = false,
@@ -175,12 +182,15 @@ fun NavigationButtons(state: MutableState<Rect?>, stat: MutableState<Boolean>, s
                 modifier = Modifier.size(18.dp),
             )
         }
+        }
 
         Spacer(modifier = Modifier.width(10.dp))
 
         val tabBounds = remember { mutableStateMapOf<String, Rect>() }
 
-        // Fixed home button
+        // keep the gap in the bottom border under the active tab, also after a tab closes
+        LaunchedEffect(main.current.id, main.tabs.size) { tabBounds[main.current.id]?.let { state.value = it } }
+
         main.tabs.forEachIndexed { index, navigator ->
             val bg = if (main.current.id == navigator.id) theme.colors.surface else theme.colors.menu
 
@@ -191,13 +201,9 @@ fun NavigationButtons(state: MutableState<Rect?>, stat: MutableState<Boolean>, s
                     .fillMaxHeight()
                     .widthIn(min = 180.dp)
                     .onGloballyPositioned { layoutCoordinates ->
-                        if (navigator.id == main.current.id) {
-                            val bounds = layoutCoordinates.boundsInParent()
-                            state.value = bounds
-                            tabBounds[navigator.id] = bounds
-                        } else {
-                            return@onGloballyPositioned
-                        }
+                        val bounds = layoutCoordinates.boundsInParent()
+                        tabBounds[navigator.id] = bounds
+                        if (navigator.id == main.current.id) state.value = bounds
                     }
                     .padding(horizontal = 20.dp),
                     backgroundColor = bg,
@@ -206,20 +212,34 @@ fun NavigationButtons(state: MutableState<Rect?>, stat: MutableState<Boolean>, s
                     secondModifier = Modifier.fillMaxHeight(),
                     onClick = {
                         main.setCurrent(navigator)
-                        state.value = tabBounds.getValue(navigator.id)
                     },
                 ) {
+                    val page = navigator.current
                     Icon(
-                        imageVector = safeHome(theme.colors.text),
+                        imageVector = navigator.metadata.icon ?: page.tabIcon()(theme.colors.text),
                         contentDescription = null,
                         tint = Color.Unspecified,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    if (!navigator.metadata.title.isNullOrEmpty()) {
-                        Text(navigator.metadata.title!!)
-                    } else {
-                        Text("Home")
+                    Text(navigator.metadata.title?.takeIf { it.isNotEmpty() } ?: page.tabTitle(), maxLines = 1)
+                    if (main.tabs.size > 1) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Tooltip("Close tab") {
+                            NavigationButton(
+                                contentColor = theme.colors.text,
+                                modifier = Modifier.size(18.dp),
+                                padding = PaddingValues(),
+                                onClick = { main.closeTab(navigator) }
+                            ) {
+                                Icon(
+                                    imageVector = closeIcon(theme.colors.text),
+                                    contentDescription = "Close tab",
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

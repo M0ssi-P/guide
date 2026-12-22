@@ -120,6 +120,9 @@ fun BookChapterSelectorPopup(state: MutableState<Boolean>, model: BibleViewModel
     val currentVersion = model.currentVersion
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    // the book whose chapters are shown; it becomes the reading book once a chapter is picked.
+    // Clicking the picked book again clears it.
+    var picked by remember { mutableStateOf(model.currentBook) }
 
     Row(
         modifier = Modifier
@@ -150,8 +153,8 @@ fun BookChapterSelectorPopup(state: MutableState<Boolean>, model: BibleViewModel
                     currentVersion?.let { version ->
                         if(!version.books.isNullOrEmpty()) {
                             itemsIndexed(version.books!!) { index, book ->
-                                SelectorOption(book.human, isActive = model.currentBook?.human == book.human, onClick = {
-                                    model.putCurrentBook(book)
+                                SelectorOption(book.human, isActive = picked?.human == book.human, onClick = {
+                                    picked = if (picked?.human == book.human) null else book
                                 })
                             }
                         }
@@ -175,8 +178,12 @@ fun BookChapterSelectorPopup(state: MutableState<Boolean>, model: BibleViewModel
                     columns = GridCells.Fixed(8),
                     modifier = Modifier,
                 ) {
-                    if (model.chapters.isNotEmpty()) {
-                        itemsIndexed(model.chapters) { index, chapter ->
+                    val chapters = picked?.chapters.orEmpty()
+                    if (picked == null) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text("Pick a book to see its chapters.", style = theme.typography.semiText, color = theme.colors.text, modifier = Modifier.padding(12.dp))
+                    }
+                    if (chapters.isNotEmpty()) {
+                        itemsIndexed(chapters) { index, chapter ->
                             val interactionSource = remember { MutableInteractionSource() }
                             val isToday = model.currentChapter == chapter
 
@@ -191,6 +198,7 @@ fun BookChapterSelectorPopup(state: MutableState<Boolean>, model: BibleViewModel
                                         interactionSource = interactionSource,
                                         indication = ripple(),
                                     ) {
+                                        picked?.let { if (it != model.currentBook) model.putCurrentBook(it) }
                                         model.onChapterClicked(chapter)
                                         state.value = false
                                     }
@@ -202,27 +210,14 @@ fun BookChapterSelectorPopup(state: MutableState<Boolean>, model: BibleViewModel
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(15.dp, 10.dp),
-                                    verticalArrangement = Arrangement.SpaceBetween,
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-//                                        if (recordedQotd != null) {
-//                                            Box(modifier = Modifier.width(5.dp).aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(
-//                                                theme.colors.primaryHighlight
-//                                            ))
-//                                        }
-                                    }
-                                    Text(
-                                        text = chapter.human,
-                                        style = theme.typography.subs,
-                                        color = theme.colors.text,
-                                        modifier = Modifier.padding(4.dp)
-                                    )
-                                }
+                                // one line, no inner padding: three-digit chapters (Psalm 119) used to wrap out of sight
+                                Text(
+                                    text = chapter.human,
+                                    style = theme.typography.subs,
+                                    color = theme.colors.text,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
 
                                 if(isToday) {
                                     val gapPx = with(density) { 5.dp.toPx() }

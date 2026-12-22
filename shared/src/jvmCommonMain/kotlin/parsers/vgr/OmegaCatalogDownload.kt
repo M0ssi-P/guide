@@ -14,10 +14,15 @@ private const val INFO = "https://updater.branham.org/api/table/omega-media-cata
 var omegaDir: File = File(System.getProperty("user.home"), "TheGuide/omega")
 private val dir get() = omegaDir.apply { mkdirs() }
 private val lock = Mutex()
+private const val RECHECK_MS = 12 * 60 * 60 * 1000L
+@Volatile private var loadedAt = 0L
 
-/** [OmegaCatalog], cached in ~/TheGuide/omega and re-downloaded only for a new version. */
-suspend fun OmegaCatalog.get(): OmegaCatalog.Parsed? = loaded ?: lock.withLock {
-    loaded ?: withContext(Dispatchers.IO) {
+/**
+ * [OmegaCatalog], cached in ~/TheGuide/omega and re-downloaded only for a new version. An app left open for days asks
+ * again for the version every 12 hours, so a recording VGR adds later (a sermon that had no audio) shows up.
+ */
+suspend fun OmegaCatalog.get(): OmegaCatalog.Parsed? = fresh() ?: lock.withLock {
+    fresh() ?: withContext(Dispatchers.IO) {
         runCatching {
             val info = Regex(""""version"\s*:\s*(\d+).*?"downloadUrl"\s*:\s*"([^"]+)"""", RegexOption.DOT_MATCHES_ALL)
                 .find(client.get(INFO).text)
@@ -33,6 +38,9 @@ suspend fun OmegaCatalog.get(): OmegaCatalog.Parsed? = loaded ?: lock.withLock {
                 }
             }
             file?.let { parse(it.readBytes()) }
-        }.onFailure { it.printStackTrace() }.getOrNull()?.also { loaded = it }
+        }.onFailure { it.printStackTrace() }.getOrNull()?.also { loaded = it; loadedAt = System.currentTimeMillis() }
+            ?: loaded // offline: keep what we had
     }
 }
+
+private fun OmegaCatalog.fresh(): OmegaCatalog.Parsed? = loaded?.takeIf { System.currentTimeMillis() - loadedAt < RECHECK_MS }

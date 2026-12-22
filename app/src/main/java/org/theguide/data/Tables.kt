@@ -81,7 +81,7 @@ object Tables {
             GZIPInputStream(gz.inputStream().buffered(), 64 * 1024).use { input -> tmp.outputStream().use { input.copyTo(it, 256 * 1024) } }
             close(iso3)
             lists.remove(iso3)
-            target.delete()
+            // rename replaces the old copy in one step, so a crash never leaves the language half-written
             if (!tmp.renameTo(target)) throw IOException("Couldn't save ${target.name}")
             etag?.let { etagFile(iso3).writeText(it) }
         } finally {

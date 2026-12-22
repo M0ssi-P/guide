@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -102,8 +104,10 @@ private fun Library() {
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(50.dp)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Shelf(books, book, 170f, .7f, 16f, tv = true) { book = it; song = 0 }
-            Column(Modifier.padding(top = 30.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                b.songs.withIndex().chunked(2).forEach { row ->
+            // lazy: only the rows on screen are composed, so a big book scrolls smoothly
+            val rows = remember(b) { b.songs.withIndex().chunked(2) }
+            LazyColumn(Modifier.padding(top = 30.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(rows, key = { r -> "${b.id}/${r.first().index}" }) { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(30.dp)) {
                         row.forEach { (i, sg) ->
                             Row(
@@ -120,7 +124,7 @@ private fun Library() {
                         if (row.size == 1) Box(Modifier.weight(1f))
                     }
                 }
-                if (b.songs.isEmpty()) S(if (b.mine) "Songs you write on the phone show here once you move them over." else "This song book is empty.", 20f, C.Meta, Modifier.padding(16.dp), italic = true)
+                if (b.songs.isEmpty()) item(key = "empty") { S(if (b.mine) "Songs you write on the phone show here once you move them over." else "This song book is empty.", 20f, C.Meta, Modifier.padding(16.dp), italic = true) }
             }
         }
         Box(
@@ -180,7 +184,7 @@ private fun Shop() {
                     .drawBehind { drawRect(gold(.35f), size = size.copy(width = size.width * fill)) }
                     .tvFocus(RoundedCornerShape(28.dp), { if (!owned && p == null) scope.launch { Songs.get(id) } }).padding(horizontal = 28.dp),
                 contentAlignment = Alignment.Center,
-            ) { T(when { owned -> "In your library"; p != null -> "Downloading $p%"; update -> "Update"; else -> "Get it" }, 18f, if (owned || p != null) C.Gold else C.OnGold, weight = 600) }
+            ) { T(when { owned -> "In your library"; p != null -> "Downloading $p%"; update -> "Update"; Songs.failed[id] == true -> "Couldn't download · Try again"; else -> "Get it" }, 18f, if (owned || p != null) C.Gold else C.OnGold, weight = 600) }
             Row(Modifier.padding(top = 40.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 ids.take(6).forEachIndexed { i, sid ->
                     val l = shopLooks[i % shopLooks.size]

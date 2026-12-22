@@ -132,12 +132,11 @@ fun main(args: Array<String>) {
                              val localPlayer = LocalPlayer.current
                              ActivityTracker()
 
+                             val windowController = presentation.LocalWindowController.current
                              DecoratedWindow(
                                  onCloseRequest = {
                                      update.Updates.installOnQuitIfAsked()
-                                     player.EnglishBed.release()
-                                     engine.release()
-                                     exitApplication()
+                                     quit(engine, windowController) { exitApplication() }
                                  },
                                  onPreviewKeyEvent = { keyEvent ->
                                      if (keyEvent.key == Key.F11 && keyEvent.type == KeyEventType.KeyDown) {
@@ -155,7 +154,7 @@ fun main(args: Array<String>) {
                                  window.rootPane.background = awtColor
                                  window.contentPane.background = awtColor
 
-                                 update.Updates.quitApp = { engine.release(); exitApplication() }
+                                 update.Updates.quitApp = { quit(engine, windowController) { exitApplication() } }
                                  ModalListener(window) {
                                      Row(modifier = Modifier.fillMaxSize().background(theme.colors.surface)) {
                                          if(!shouldHide.value && !shouldHideSidebar.value) {
@@ -172,6 +171,9 @@ fun main(args: Array<String>) {
                                                  contentAlignment = Alignment.Center
                                              ) {
                                                  if(shouldHide.value) DBConfig(configViewModel) else NavHost(navigator)
+                                                 if(!shouldHide.value) presentation.BackToPresentation(Modifier.align(Alignment.BottomEnd).padding(bottom = 24.dp, end = 24.dp))
+                                                 presentation.DeckAudioSync()
+                                                 if(!shouldHide.value) presentation.TableUpdatedNotice(Modifier.align(Alignment.TopCenter).padding(top = 16.dp))
                                                  if(localFullscreen) {
                                                      Box(Modifier.align(Alignment.BottomStart)) {
                                                          PlayerUI(engine)
@@ -253,4 +255,23 @@ fun main(args: Array<String>) {
              }
          }
      }
+}
+
+/**
+ * Closes the presentation windows and live sharing first, then lets the windows go and stops the player off the UI
+ * thread: releasing it on the UI thread while a presentation was still drawing froze the app on close.
+ */
+private fun quit(engine: AuraPlayer, windows: presentation.WindowController, exit: () -> Unit) {
+    runCatching { engine.setPause(true) }
+    windows.closePresentation()
+    runCatching { live.LiveHost.stop() }
+    exit()
+    kotlin.concurrent.thread(name = "guide-shutdown") {
+        val release = kotlin.concurrent.thread(isDaemon = true) {
+            runCatching { player.EnglishBed.release() }
+            runCatching { engine.release() }
+        }
+        release.join(3000)
+        kotlin.system.exitProcess(0)
+    }
 }

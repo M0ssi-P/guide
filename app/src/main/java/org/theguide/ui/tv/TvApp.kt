@@ -103,6 +103,7 @@ private fun TvShell() {
             Tab.Library -> TvLibrary()
         }
         Rail(railFocus)
+        AudioChoiceSheet(tv = true)
     }
 }
 

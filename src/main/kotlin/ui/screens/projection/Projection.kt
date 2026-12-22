@@ -84,12 +84,18 @@ import components.global.rise
 import formatTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import live.BleAdvertiser
+import live.LiveSharing
 import live.LiveHost
 import live.LiveState
 import mvvm.BibleViewModel
 import mvvm.SongBookViewModal
 import models.LyricType
 import navigation.LocalTabs
+import navigation.LocalModal
+import navigation.show
+import navigation.dismiss
+import androidx.compose.ui.input.key.isShiftPressed
 import org.jetbrains.jewel.foundation.modifier.onHover
 import parsers.vgr.SermonMedia
 import parsers.vgr.VgrViewModel
@@ -248,24 +254,7 @@ fun Projection() {
     // Table segments carry start/end seconds; a few untimed sentences shouldn't throw the whole deck back to the estimate
     val timed = remember(deck.items) { presentation.isTimed(deck.items) }
 
-    // the recording moves the slides while it plays
-    LaunchedEffect(currentTime, playing, deck.followAudio) {
-        if (!playing || !deck.followAudio || duration <= 0) return@LaunchedEffect
-        if (timed) {
-            // segment timings are on the Table timeline; this recording's map (if any) converts its time onto it
-            val map = parsers.vgr.TimeMaps.get(globalPlayer.nowPlaying.value?.url)
-            val (i, p) = presentation.locateTime(deck.items, map.toTimeline(currentTime), map.toTimeline(duration))
-            deck.index = i
-            deck.progress = p
-            return@LaunchedEffect
-        }
-        val f = (currentTime / duration).toFloat()
-        val i = shares.indexOfFirst { it >= f }
-        if (i < 0) return@LaunchedEffect
-        val start = shares.getOrNull(i - 1) ?: 0f
-        deck.index = i
-        deck.progress = ((f - start) / (shares[i] - start).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
-    }
+    // the recording moves the slides: presentation.DeckAudioSync, at the app root so it runs on every page
 
     // live listeners read this. It keeps working after leaving this screen, and while the sermon plays the place comes
     // from the host's own audio clock, so moving the slides by hand doesn't drag listeners along.
@@ -302,6 +291,39 @@ fun Projection() {
         if (playing && deck.followAudio) engine.setPause(true)
     }
 
+    /** To the start of the next paragraph, or back to the start of this one (then the one before). */
+    fun goParagraph(dir: Int) = go(paragraphStep(deck.items.map { it.number }, deck.index, dir))
+
+    // search The Table from here: a picked sermon or paragraph goes straight onto the screens
+    val modal = LocalModal.current
+    var pending by remember { mutableStateOf<Pair<String, Int?>?>(null) }
+    LaunchedEffect(currentSermon, pending) {
+        val (id, number) = pending ?: return@LaunchedEffect
+        val s = (currentSermon as? UiState.Success)?.data?.takeIf { it.stringId == id } ?: return@LaunchedEffect
+        val items = s.deckItems()
+        deck.load(DeckSource.TABLE, s.title, "${s.dateCode} · ${s.location}", items, number?.let { n -> items.indexOfFirst { it.number == n } } ?: 0, s.copy(sections = null))
+        if (playing && deck.followAudio) engine.setPause(true)
+        pending = null
+        notice = null
+    }
+    fun openSearch() = modal.show {
+        ui.screens.table.TableSearch(
+            vm = vgr,
+            currentSermon = (currentSermon as? UiState.Success)?.data,
+            onOpenSermon = { s ->
+                pending = s.stringId to null
+                if ((currentSermon as? UiState.Success)?.data?.stringId != s.stringId) vgr.setCurrentSermon(s)
+            },
+            onOpenContentHit = { h ->
+                vgr.sermons.value.firstOrNull { it.dateCode == h.code }?.let { s ->
+                    pending = s.stringId to h.paragraphNumber
+                    if ((currentSermon as? UiState.Success)?.data?.stringId != s.stringId) vgr.setCurrentSermon(s)
+                }
+            },
+            onDismiss = { modal.dismiss() }
+        )
+    }
+
     fun togglePlay() {
         val sermon = deck.sermon ?: return
         if (isThis) {
@@ -327,8 +349,9 @@ fun Projection() {
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
-                    Key.DirectionRight, Key.DirectionDown, Key.PageDown -> { go(deck.index + 1); true }
-                    Key.DirectionLeft, Key.DirectionUp, Key.PageUp -> { go(deck.index - 1); true }
+                    // Shift moves a whole paragraph
+                    Key.DirectionRight, Key.DirectionDown, Key.PageDown -> { if (e.isShiftPressed) goParagraph(1) else go(deck.index + 1); true }
+                    Key.DirectionLeft, Key.DirectionUp, Key.PageUp -> { if (e.isShiftPressed) goParagraph(-1) else go(deck.index - 1); true }
                     else -> false
                 }
             }
@@ -355,6 +378,7 @@ fun Projection() {
                     PingDot(if (live) Rose else Color(0xFF6F7787), active = live)
                     Text(if (live) "Live · $people listening" else "Go live", color = if (live) RoseText else StageText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
+                StageGhost("Search The Table") { openSearch() }
                 StageGhost("Exit") { nav.back() }
             }
         }
@@ -382,6 +406,12 @@ fun Projection() {
                     Modifier.fillMaxWidth().aspectRatio(16f / 9f).rise().clip(RoundedCornerShape(14.dp)).border(1.dp, Color(0xFF2A2F3A), RoundedCornerShape(14.dp))
                 )
                 notice?.let { Text(it, color = Color(0xFFF6D6BE), fontSize = 13.sp) }
+                // next / previous through the last words searched in this sermon, straight onto the screens
+                ui.screens.table.FindBar(vgr, (currentSermon as? UiState.Success)?.data) { n ->
+                    val s = (currentSermon as? UiState.Success)?.data ?: return@FindBar
+                    if (deck.sermon?.stringId == s.stringId) go(deck.items.indexOfFirst { it.number == n }.coerceAtLeast(0))
+                    else pending = s.stringId to n
+                }
 
                 AnimatedVisibility(deck.source == DeckSource.TABLE && deck.followAudio && deck.sermon != null, enter = fadeIn(), exit = fadeOut()) {
                     AudioBar(accent, playing, currentTime, if (isThis) duration else 0.0, shares, deck.index, ::togglePlay) { f ->
@@ -394,15 +424,17 @@ fun Projection() {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (deck.source == DeckSource.TABLE || deck.source == DeckSource.BIBLE) StageGhost("¶ ←", tall = true) { goParagraph(-1) }
                         StageGhost("← Previous", tall = true) { go(deck.index - 1) }
                         Text(
                             "${when (deck.source) { DeckSource.TABLE -> "Next sentence"; DeckSource.IMAGES -> "Next picture"; else -> "Next verse" }} →", color = Color(0xFF1B1509), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(accent).clickable(role = Role.Button) { go(deck.index + 1) }.hand()
                                 .padding(horizontal = 20.dp, vertical = 13.dp)
                         )
+                        if (deck.source == DeckSource.TABLE || deck.source == DeckSource.BIBLE) StageGhost("¶ →", tall = true) { goParagraph(1) }
                     }
                     Text(
-                        if (deck.source == DeckSource.TABLE && deck.followAudio && playing) "Moving ahead takes over from the audio until you press Play" else "Use ← → or the list on the left",
+                        if (deck.source == DeckSource.TABLE && deck.followAudio && playing) "Moving ahead takes over from the audio until you press Play" else if (deck.source == DeckSource.TABLE || deck.source == DeckSource.BIBLE) "← → a sentence · Shift ← → a paragraph" else "Use ← → or the list on the left",
                         color = StageMuted, fontSize = 12.sp
                     )
                 }
@@ -417,6 +449,14 @@ fun Projection() {
             }
         }
     }
+}
+
+/** The sentence a paragraph step lands on: the next paragraph's first, or this paragraph's first (the previous one's if already there). */
+internal fun paragraphStep(numbers: List<Int>, index: Int, dir: Int): Int {
+    if (index !in numbers.indices) return index
+    fun start(i: Int): Int { var k = i; while (k > 0 && numbers[k - 1] == numbers[i]) k--; return k }
+    return if (dir > 0) (index + 1 until numbers.size).firstOrNull { numbers[it] != numbers[index] } ?: index
+    else start(index).let { st -> if (index > st) st else if (st > 0) start(st - 1) else st }
 }
 
 internal fun toggleLive() {
@@ -591,6 +631,51 @@ internal fun Switch(on: Boolean, accent: Color, onChange: (Boolean) -> Unit) {
     }
 }
 
+/** Read-along sharing: Wi-Fi, Bluetooth and the internet, any or all. Changes apply while live too. */
+@Composable
+private fun SharingSwitches(accent: Color) {
+    val wifi by LiveSharing.wifi
+    val bluetooth by LiveSharing.bluetooth
+    val internet by LiveSharing.internet
+    val bleOk by BleAdvertiser.supported
+    val bleOn by BleAdvertiser.on
+    val bleProblem by BleAdvertiser.problem
+    val relayOn by LiveHost.relayOn
+    val isLive by LiveHost.running
+    LaunchedEffect(Unit) { BleAdvertiser.probe() }
+    @Composable
+    fun row(title: String, note: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(StagePanel).border(1.dp, StageBorder, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = StageText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(note, color = StageMuted, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+        Switch(on, accent, onChange)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("SHARE OVER", color = StageSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        row("Wi-Fi", "People on the same network. Fastest, and listeners show up here.", wifi) { LiveSharing.set(wifi = it) }
+        row(
+            "Bluetooth",
+            when {
+                bleOk == false -> bleProblem ?: "Not available on this PC"
+                isLive && bluetooth -> if (bleOn) "Sending to phones nearby, no network needed" else "Starting…"
+                bleOk == null -> "Checking this PC…"
+                else -> "Phones within about 10–30 m, no network needed."
+            },
+            bluetooth && bleOk != false,
+        ) { on -> LiveSharing.set(bluetooth = on); if (on && bleOk == false) BleAdvertiser.probe(again = true) }
+        row(
+            "Internet",
+            if (isLive && internet) (if (relayOn) "Online: anyone with the code can join, on mobile data or any Wi-Fi" else "Connecting…")
+            else "For mobile data and public Wi-Fi. Needs an internet connection.",
+            internet,
+        ) { LiveSharing.set(internet = it) }
+    }
+}
+
 @Composable
 private fun LivePanel(accent: Color) {
     val live by LiveHost.running
@@ -607,9 +692,10 @@ private fun LivePanel(accent: Color) {
             }
             Text("Share this with people nearby", color = StageText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "People on the same network open the app and join. Each one hears the sermon in their own language, in time with you.",
+                "People nearby open the app and join, over Wi-Fi, Bluetooth or the internet. Each one hears the sermon in their own language, in time with you.",
                 color = StageSoft, fontSize = 12.5.sp, lineHeight = 18.sp, textAlign = TextAlign.Center
             )
+            SharingSwitches(accent)
             Text(
                 "Go live", color = Color(0xFF2A1014), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.height(42.dp).clip(RoundedCornerShape(11.dp)).background(Rose).clickable(role = Role.Button) { toggleLive() }.hand().padding(horizontal = 20.dp, vertical = 12.dp)
@@ -631,9 +717,14 @@ private fun LivePanel(accent: Color) {
             Column {
                 Text("JOIN CODE", color = RoseText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
                 Text(code, color = StageText, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-                Text("On $hostName · local network", color = StageSoft, fontSize = 11.5.sp)
+                Text("On $hostName · " + listOfNotNull(
+                    "Wi-Fi".takeIf { LiveSharing.wifi.value },
+                    "Bluetooth".takeIf { LiveSharing.bluetooth.value && BleAdvertiser.on.value },
+                    "Internet".takeIf { LiveSharing.internet.value && LiveHost.relayOn.value },
+                ).joinToString(" · ").ifEmpty { "connecting…" }, color = StageSoft, fontSize = 11.5.sp)
             }
         }
+        SharingSwitches(accent)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 "${people.size}" to "listening",

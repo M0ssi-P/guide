@@ -46,6 +46,27 @@ class SongStoreTest {
         assertTrue(b.songs[2].parts.isEmpty())
     }
 
+    @Test fun readsTheOlderFormatWithoutLabels() {
+        // Only Believe and Nyimbo za Wokovu as published: songs keyed by number, no label or reference
+        JdbcSql(file).apply {
+            listOf(
+                "CREATE TABLE book (id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT, language TEXT NOT NULL, version TEXT NOT NULL, source TEXT)",
+                "CREATE TABLE category (id TEXT PRIMARY KEY, name_en TEXT NOT NULL, name_sw TEXT NOT NULL, sort INTEGER NOT NULL)",
+                "CREATE TABLE song (book_id TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, english_title TEXT, category TEXT NOT NULL, author TEXT, year TEXT, song_url TEXT, PRIMARY KEY (book_id, number))",
+                "CREATE TABLE verse (book_id TEXT NOT NULL, number INTEGER NOT NULL, pos INTEGER NOT NULL, type TEXT NOT NULL, n INTEGER, text TEXT NOT NULL, PRIMARY KEY (book_id, number, pos))",
+                "INSERT INTO book VALUES ('nyimbo-za-wokovu', 'Nyimbo za Wokovu', NULL, 'sw', 'v1', NULL)",
+                "INSERT INTO category VALUES ('unknown', 'Unknown', 'Haijulikani', 19)",
+                "INSERT INTO song VALUES ('nyimbo-za-wokovu', 10, 'Kumi', NULL, 'unknown', NULL, NULL, NULL), ('nyimbo-za-wokovu', 2, 'Mbili', NULL, 'unknown', NULL, NULL, NULL)",
+                "INSERT INTO verse VALUES ('nyimbo-za-wokovu', 2, 0, 'verse', 1, 'a'), ('nyimbo-za-wokovu', 10, 0, 'verse', 1, 'b')",
+            ).forEach { exec(it) }
+            close()
+        }
+        val b = SongStore.read(file)
+        assertEquals(listOf("2", "10"), b.songs.map { it.label })
+        assertEquals(listOf("a"), b.songs[0].parts.map { it.text })
+        assertNull(b.songs[1].reference)
+    }
+
     @Test fun parsesTheIndex() {
         val list = SongStore.parseIndex("""[{"id":"nyimbo-za-wokovu","title":"Nyimbo za Wokovu","language":"sw","songCount":360,"hasAudio":0,"file":"songbooks/nyimbo-za-wokovu.db.gz","size":200000,"version":"v1","updated":"2026-11-02","extra":1},
             {"id":"only-believe","title":"Only Believe","language":"en","songCount":272,"hasAudio":39,"file":"songbooks/only-believe.db.gz","version":"v2"}]""")

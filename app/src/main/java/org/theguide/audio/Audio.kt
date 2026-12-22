@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,16 +112,45 @@ object Audio {
         VgrMedia.findVgrFile(audioDir(iso3), iso3.uppercase(), sermon.dateCode, sizes, title)
     }
 
-    /** Where to play [sermon] from: the file on the device, else its stream link; null when it has no voice. */
-    suspend fun source(iso3: String, sermon: Sermon): Pair<String, Boolean>? {
+    /**
+     * Where to play [sermon] from: our copy, else a recording another app keeps on the phone (no question asked), else
+     * its stream link, which is downloaded first or streamed as the person chooses ([AudioChoice]). Null when it has
+     * no voice, or the question was dismissed.
+     */
+    suspend fun source(iso3: String, sermon: Sermon, ask: Boolean = true): Pair<String, Boolean>? {
         localFile(iso3, sermon)?.let { return it.absolutePath to true }
-        return runCatching { VgrMedia.audioUrl(sermon.i, iso3, sermon.dateCode) }.getOrNull()?.let { it to false }
+        DeviceAudio.find(iso3, sermon.dateCode)?.let { return it to true }
+        val url = runCatching { VgrMedia.audioUrl(sermon.i, iso3, sermon.dateCode) }.getOrNull() ?: return null
+        val pick = when {
+            !ask -> AudioChoice.Pick.STREAM
+            Prefs.audioMode == "download" -> AudioChoice.Pick.DOWNLOAD
+            Prefs.audioMode == "stream" -> AudioChoice.Pick.STREAM
+            else -> AudioChoice.ask(sermon.title) ?: return null
+        }
+        if (pick == AudioChoice.Pick.STREAM) return url to false
+        // a failed download streams instead; a cancelled one plays nothing
+        val key = "$iso3/${sermon.dateCode}"
+        return download(iso3, sermon, url)?.let { it.absolutePath to true } ?: if (AudioChoice.cancelled.remove(key)) null else (url to false)
     }
 
-    /** Loads [sermon] in [iso3] and plays it from [at] seconds; streaming meanwhile keeps a copy for next time. */
+    /** Saves the recording for offline (resuming a cut-off download), with progress; null when cancelled or failed. */
+    private suspend fun download(iso3: String, sermon: Sermon, url: String): File? {
+        val key = "$iso3/${sermon.dateCode}"
+        val ext = if (url.substringBefore('?').endsWith(".opus", true)) "opus" else "m4a"
+        val title = OmegaCatalog.get()?.sermons?.get(sermon.i)?.second ?: sermon.title
+        val target = File(audioDir(iso3), VgrMedia.fileName(iso3, sermon.dateCode, title, ext))
+        AudioChoice.titles[key] = sermon.title
+        AudioChoice.progress[key] = 0f
+        val job = scope.async(Dispatchers.IO) { VgrMedia.download(url, target) { AudioChoice.progress[key] = it }; target }
+        AudioChoice.jobs[key] = job
+        return try { job.await() } catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) e.printStackTrace(); null }
+            finally { AudioChoice.jobs.remove(key); AudioChoice.progress.remove(key) }
+    }
+
+    /** Loads [sermon] in [iso3] and plays it from [at] seconds. Following a live host never stops to ask: it streams. */
     suspend fun play(iso3: String, sermon: Sermon, at: Double = 0.0, autoplay: Boolean = true): Boolean {
         val full = if (sermon.sections == null) Tables.full(iso3, sermon) else sermon
-        val (src, local) = source(iso3, full) ?: return false
+        val (src, local) = source(iso3, full, ask = !liveDriven) ?: return false
         val t = Track(iso3, full, full.sentences(), src, local)
         track = t
         english = if (!iso3.equals("eng", true) && Tables.has("eng")) Tables.sermon("eng", full.dateCode)?.let { Tables.full("eng", it).sentences() } else null
@@ -132,14 +162,7 @@ object Audio {
         if (at > 0) main.seekTo((at * 1000).toLong())
         main.playWhenReady = autoplay
         bedFor = null
-        if (!local) keepCopy(iso3, full, src)
         return true
-    }
-
-    private fun keepCopy(iso3: String, sermon: Sermon, url: String) = scope.launch(Dispatchers.IO) {
-        val ext = if (url.substringBefore('?').endsWith(".opus", true)) "opus" else "m4a"
-        val title = OmegaCatalog.get()?.sermons?.get(sermon.i)?.second ?: sermon.title
-        runCatching { VgrMedia.download(url, File(audioDir(iso3), VgrMedia.fileName(iso3, sermon.dateCode, title, ext))) {} }
     }
 
     fun toggle() { if (main.isPlaying) main.pause() else { if (main.playbackState == Player.STATE_ENDED) main.seekTo(0); main.play() } }
