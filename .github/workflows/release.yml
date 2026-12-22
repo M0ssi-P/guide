@@ -55,6 +55,8 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Compose uber JAR (Windows)
+        env:
+          APP_VERSION: ${{ github.ref_name }}
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -62,6 +64,8 @@ jobs:
           ./gradlew clean packageUberJarForCurrentOS "-Dorg.gradle.java.home=$Env:JAVA_HOME"
 
       - name: Build Compose uber JAR (Linux/macOS)
+        env:
+          APP_VERSION: ${{ github.ref_name }}
         if: runner.os != 'Windows'
         shell: bash
         run: |

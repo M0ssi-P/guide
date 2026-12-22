@@ -17,7 +17,8 @@ version = "1.0-SNAPSHOT"
 
 // The one app version: the installers, APP_VERSION in the app (generated below) and the GitHub release tag "v$appVersion".
 // Raise it for every release; MSI upgrades need it to go up.
-val appVersion = "1.1.2"
+// on GitHub the release tag sets it (APP_VERSION = "v1.2.3", see release.yml); local builds use the default
+val appVersion = System.getenv("APP_VERSION")?.removePrefix("v")?.ifBlank { null } ?: "1.1.2"
 
 val generateAppVersion by tasks.registering {
     val out = layout.buildDirectory.dir("generated/appVersion")
